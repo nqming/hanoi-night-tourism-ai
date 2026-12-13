@@ -1,12 +1,3 @@
-"""Bilingual (VI/EN) RAG AI Tourism Assistant backed by Two-Tower Contrastive Retrieval.
-
-Features:
-- Accurate natural-language extraction of late-night / post-midnight hours (e.g., "sau 0h đêm",
-  "1h sáng", "after midnight", "22h - 2h sáng"), exact budgets (e.g., "50k", "50.000đ", "dưới 100k"),
-  weather, companion, district, and strict category intent (e.g., eating vs drinking vs sightseeing).
-- Strict pre-filtering on category, opening window, and budget so food queries NEVER return
-  monuments/murals and midnight queries NEVER return venues that close at 21:00/22:00.
-"""
 
 from __future__ import annotations
 
