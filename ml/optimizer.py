@@ -1,15 +1,3 @@
-"""Day-to-Night Time-Window Itinerary Optimizer (TOPTW Solver) & Baseline Comparator.
-
-Solves the Team Orienteering Problem with Time Windows (TOPTW) over Top-K POIs retrieved
-by the Two-Tower Contrastive Learning model:
-- Handles overnight wrap-around schedules (e.g., 17:00-02:00 represented as 17.0-26.0,
-  and 24/7 spots accessible throughout the night).
-- Enforces start-proximity ordering and anti-backtracking: if a destination is right at
-  or near the user's current starting point (e.g., Hoan Kiem Lake), it is visited FIRST
-  before moving outward (never leaving the start area and looping back to it!).
-- Evaluates exact permutations (k! for k <= 6) + 2-opt segment reversal on top beam
-  candidates to guarantee the shortest non-backtracking route.
-"""
 
 from __future__ import annotations
 
