@@ -1,9 +1,3 @@
-"""End-to-end training & benchmark evaluation for Two-Tower Contrastive Learning.
-
-Compares:
-1. Popularity Baseline (rating-based ranking)
-2. Content-Based Baseline (raw bilingual TF-IDF cosine similarity)
-3. Two-Tower Contrastive Learning (PyTorch Dual-Encoder with InfoNCE + Hard Negatives)
 
 Saves:
 - ml/checkpoints/contrastive_model.pt
