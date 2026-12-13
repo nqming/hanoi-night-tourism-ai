@@ -1,14 +1,4 @@
 
-Saves:
-- ml/checkpoints/contrastive_model.pt
-- ml/checkpoints/feature_extractor.pkl
-- ml/checkpoints/poi_embeddings.npz
-- ml/checkpoints/metrics.json
-
-Run:
-    python hanoi-night-tourism-ai/ml/train.py
-"""
-
 from __future__ import annotations
 
 import datetime as dt
