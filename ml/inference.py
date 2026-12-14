@@ -1,9 +1,3 @@
-"""Thread-safe inference engine for Two-Tower Contrastive Learning POI Retrieval.
-
-Supports hot-updating POI embeddings whenever an administrator creates, edits,
-or deletes a Hanoi Night Economy destination via the REST API, as well as strict
-intent/category, opening-hour, and budget filtering for grounded RAG & planning.
-"""
 
 from __future__ import annotations
 
