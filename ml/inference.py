@@ -17,9 +17,6 @@ CHECKPOINT_DIR = ROOT_DIR / "ml" / "checkpoints"
 
 
 def poi_open_overlap(start_h: float, end_h: float, open_h: float, close_h: float) -> float:
-    """Compute overlap hours between user window [start_h, end_h] and POI [open_h, close_h],
-    properly handling 24/7 venues (0.0-24.0) and overnight schedules (e.g. 18.0-27.0 or 22.0-29.0).
-    """
     if open_h == 0.0 and close_h >= 24.0:
         return max(0.0, end_h - start_h)
     return time_overlap_hours(start_h, end_h, open_h, close_h)
