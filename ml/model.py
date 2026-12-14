@@ -1,14 +1,4 @@
-"""Two-Tower Contrastive Learning (Dual-Encoder) Neural Network in PyTorch.
 
-Architecture:
-- User/Context Tower: projects bilingual query semantics + temporal/budget/weather/companion
-  context features into a shared L2-normalized embedding space R^d.
-- POI Tower: projects Hanoi destination text semantics + opening/closing hours + night-economy
-  flags + cost + category + spatial features into the same L2-normalized embedding space R^d.
-- Objective: Symmetric InfoNCE Contrastive Loss with in-batch negatives AND explicit Hard
-  Negatives (e.g., POIs closed during requested night window or exceeding budget), plus
-  a learnable temperature parameter tau (CLIP-style).
-"""
 
 from __future__ import annotations
 
