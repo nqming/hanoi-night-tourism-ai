@@ -1,13 +1,3 @@
-"""Feature extraction for User-Context and Hanoi Night-Economy POIs.
-
-Combines:
-1. Bilingual Vietnamese + English semantic text projection (Word + Char-wb TF-IDF -> TruncatedSVD).
-2. Domain-specific structured features:
-   - Circular time encodings (sin/cos of open/close/start/end hours across 24h cycle)
-   - Overnight indicator & night-span ratio (18:00 - 06:00)
-   - Log-scaled VND budget / average cost
-   - Category multi-hot / one-hot, district one-hot, indoor/outdoor, weather, companion, GPS coords.
-"""
 
 from __future__ import annotations
 
