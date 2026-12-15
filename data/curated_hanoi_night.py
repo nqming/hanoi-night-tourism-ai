@@ -1,4 +1,3 @@
-
 from typing import Any, Dict, List
 
 CURATED_HANOI_POIS: List[Dict[str, Any]] = [
