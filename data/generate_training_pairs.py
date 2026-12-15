@@ -1,9 +1,3 @@
-"""Generate realistic bilingual User-Context <-> POI positive & hard-negative triplets
-for training and evaluating the Two-Tower Contrastive Learning model.
-
-Run:
-    python hanoi-night-tourism-ai/data/generate_training_pairs.py
-"""
 
 from __future__ import annotations
 
