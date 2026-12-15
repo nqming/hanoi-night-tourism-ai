@@ -1,16 +1,3 @@
-"""Automated real-world data crawler for Hanoi Smart Tourism & Night Economy POIs.
-
-Sources:
-1. OpenStreetMap Overpass API: real GPS coordinates, venues, opening hours, categories
-   across Hanoi's central tourism & night-economy districts.
-2. Wikipedia REST API (VI & EN): authoritative cultural & historical summaries
-   for flagship Hanoi landmarks.
-3. Curated Hanoi Night Economy enrichment: verified pricing (VND), night tour hours,
-   and midnight wrap-around schedules (e.g., 17:00-02:00, 22:30-05:00).
-
-Run:
-    python -m data.crawl_hanoi_pois
-"""
 
 from __future__ import annotations
 
