@@ -1,8 +1,3 @@
-"""Curated flagship Hanoi Day & Night Economy POIs with verified coordinates,
-opening hours, pricing (VND), and bilingual Vietnamese/English cultural descriptions.
-These complement the automated OpenStreetMap & Wikipedia crawl so iconic Hanoi night
-tours, food streets, walking zones, and cultural venues always have rich ground truth.
-"""
 
 from typing import Any, Dict, List
 
