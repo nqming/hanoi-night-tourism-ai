@@ -8,7 +8,7 @@ const CAT_META = {
   daytime_heritage: { label: "Di tích ban ngày", color: "#94a3b8", icon: "fa-building-columns" },
 };
 
-/* Distinct vibrant colors for each travel leg (S->1, 1->2, 2->3, 3->4, 4->5, 5->6) */
+
 const LEG_PALETTE = [
   { hex: "#f59e0b", name: "Vàng Hổ phách" },
   { hex: "#06b6d4", name: "Xanh Ngọc Cyan" },
