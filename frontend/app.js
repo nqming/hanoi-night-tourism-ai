@@ -1,5 +1,3 @@
-
-
 const CAT_META = {
   heritage_night: { label: "Di sản đêm", color: "#fbbf24", icon: "fa-landmark" },
   night_food: { label: "Ẩm thực đêm", color: "#fb7185", icon: "fa-utensils" },
