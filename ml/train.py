@@ -1,20 +1,3 @@
-"""End-to-end training & benchmark evaluation for Two-Tower Contrastive Learning.
-
-Compares:
-1. Popularity Baseline (rating-based ranking; places without reviews rank last)
-2. Content-Based Baseline (raw bilingual TF-IDF cosine similarity)
-3. Two-Tower Contrastive Learning (PyTorch Dual-Encoder with InfoNCE + Hard Negatives)
-
-Saves:
-- ml/checkpoints/contrastive_model.pt
-- ml/checkpoints/feature_extractor.pkl
-- ml/checkpoints/poi_embeddings.npz
-- ml/checkpoints/metrics.json
-
-Run:
-    python hanoi-night-tourism-ai/ml/train.py
-"""
-
 from __future__ import annotations
 
 import datetime as dt

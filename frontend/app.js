@@ -1,5 +1,3 @@
-/* Hanoi Night-Tourism AI - Frontend Interactive Controller (v2.0) */
-
 const CAT_META = {
   heritage_night: { label: "Di sản đêm", color: "#fbbf24", icon: "fa-landmark" },
   night_food: { label: "Ăn uống", color: "#fb7185", icon: "fa-utensils" },
@@ -10,7 +8,6 @@ const CAT_META = {
   daytime_heritage: { label: "Di tích ban ngày", color: "#94a3b8", icon: "fa-building-columns" },
 };
 
-/* One colour per leg of the route */
 const LEG_PALETTE = ["#f59e0b", "#06b6d4", "#ec4899", "#10b981", "#a855f7", "#f97316", "#eab308", "#3b82f6"].map((hex) => ({ hex }));
 
 const PRESETS = {
