@@ -129,13 +129,18 @@ class TestStorageBackends(unittest.TestCase):
         self.addCleanup(drop_table)
         before = DEFAULT_POIS_PATH.read_bytes()
         first = PostgresPOIStorage(url)
-        created = first.create({"name": "Quán 'thử'", "category": "night_food"})
+        place = {"category": "night_food", "lat": 21.0245, "lon": 105.8415}
+        created = first.create({"name": "Quán 'thử'", "ward": "Phường Cửa Nam", **place})
+        # Saved before the ward reform: it gets its ward when the server starts
+        older = first.create({"name": "Quán cũ", "district": "Hoàn Kiếm", "address": "1 Nam Ngư, Hoàn Kiếm, Hà Nội", **place})
         first.update("curated_001", {"avg_cost_vnd": 1})
         first.delete("curated_002")
 
         restarted = PostgresPOIStorage(url)
-        self.assertEqual(restarted.list_all(), first.list_all())
+        self.assertEqual([p["id"] for p in restarted.list_all()], [p["id"] for p in first.list_all()])
         self.assertEqual(restarted.get(created["id"]), created)
+        self.assertEqual(restarted.get(older["id"])["ward"], "Phường Cửa Nam")
+        self.assertEqual(restarted.get(older["id"])["address"], "1 Nam Ngư, Phường Cửa Nam, Hà Nội")
         self.assertEqual(restarted.get("curated_001")["avg_cost_vnd"], 1)
         self.assertIsNone(restarted.get("curated_002"))
         self.assertEqual(DEFAULT_POIS_PATH.read_bytes(), before)
