@@ -52,10 +52,10 @@ Thay vì các danh sách gợi ý tĩnh hay tìm kiếm từ khóa rời rạc, 
 | :--- | :--- |
 | 🧠 **Two-Tower Contrastive Learning** | Kiến trúc Residual Dual-Encoder bằng PyTorch chiếu truy vấn song ngữ + ngữ cảnh (giờ, ngân sách, thời tiết) và đặc trưng điểm đến vào không gian L2-normalized. Hỗ trợ **Zero-Shot Cold-Start** cho sự kiện đêm mới thêm vào. |
 | 🧭 **Bộ giải TOPTW Chống Quay Đầu** | Beam Search đa mục tiêu + duyệt hoán vị chính xác ($k!$) & 2-Opt. Tuân thủ nghiêm ngặt giờ mở cửa qua nửa đêm (`00:00–05:00`), ngân sách, thời tiết (ưu tiên trong nhà khi trời mưa) và thứ tự khoảng cách từ điểm xuất phát. |
-| 🎨 **Định tuyến Đa màu Tách làn Song song** | Mỗi chặng (`S → #1`, `#1 → #2`, ...) hiển thị bằng một màu riêng biệt theo tuyến phố thực tế qua **OSRM**. Các đoạn trùng hành lang đường tự động dịch chuyển theo vector pháp tuyến để nằm song song cạnh nhau, không đè khuất nhau. |
+| 🎨 **Định tuyến Đa màu Tách làn Song song** | Mỗi chặng (`S → #1`, `#1 → #2`, ...) hiển thị bằng một màu riêng biệt theo tuyến phố thực tế qua **OSRM**. Các chặng đi chung phố nằm song song cạnh nhau, cách đều ở mọi mức phóng to. Chặng dưới 300 m và phố đi bộ dùng tuyến đi bộ; nét chấm là đoạn phải đi bộ. |
 | 📍 **Điểm xuất phát Linh hoạt** | Hỗ trợ **Định vị GPS trình duyệt** (kèm giải mã địa chỉ Nominatim), **tự nhập địa chỉ bất kỳ tại Hà Nội**, và **chấm trực tiếp / kéo thả điểm `S`** trên bản đồ. |
 | 🎙️ **Trợ lý ảo RAG & Giọng nói Song ngữ** | Truy xuất ngữ nghĩa trực tiếp từ không gian vector Contrastive Learning với bộ lọc chặt theo ý định (VD: *"Sau 0h đêm đi ăn gì với tài chính 50k?"* → chỉ trả về quán ăn `night_food` mở sau `00:00 (+1)` giá `≤ 50.000đ`), kèm Mic & Loa đọc tự động. |
-| 🗺️ **255 Điểm đến Thực tế tại Hà Nội** | Crawler tự động tổng hợp từ **OpenStreetMap Overpass API** + **Wikipedia REST API** + 60 điểm kinh tế đêm biểu tượng (**228 điểm Kinh tế đêm** tại 6 quận trung tâm), hỗ trợ Admin CRUD trực tiếp trên Web. |
+| 🗺️ **255 Điểm đến Thực tế tại Hà Nội** | Crawler tự động tổng hợp từ **OpenStreetMap Overpass API** + **Wikipedia REST API** + 60 điểm kinh tế đêm biểu tượng (**224 điểm Kinh tế đêm** tại 24 phường, xã theo địa giới từ 7/2025), hỗ trợ Admin CRUD trực tiếp trên Web. |
 | 📊 **Dashboard Đánh giá & Thống kê** | Trực quan hóa bằng Chart.js: đường cong hội tụ InfoNCE Loss, biểu đồ so sánh Benchmark (`NDCG@10`, `MRR`, `Recall@K`, `Cold-Start Hit@10`) và bảng so sánh Trước & Sau tối ưu lộ trình. |
 
 ---
@@ -119,15 +119,28 @@ thỏa mãn chặt chẽ khung giờ mở cửa xuyên đêm ($t \in [6.0, 30.0]
 
 ## 📊 Kết quả Thực nghiệm
 
-Đánh giá trên tập kiểm thử độc lập gồm **300 truy vấn ngữ cảnh chưa từng thấy** trên toàn bộ **255 điểm đến Hà Nội**, bao gồm **38 điểm Zero-Shot Cold-Start** chưa từng xuất hiện trong tập huấn luyện:
+### 1. Câu hỏi tự nhiên (thước đo chính)
+
+**60 câu hỏi viết tay** theo cách du khách hay hỏi ([data/eval/independent_queries.json](data/eval/independent_queries.json)), không dùng mẫu câu hay luật chấm của dữ liệu huấn luyện, chạy qua đúng bộ phân tích câu hỏi của trợ lý. Trọng số kết hợp được chọn trên 35 câu `dev` riêng.
+
+| Hệ thống | Có đáp án đúng trong 4 gợi ý | Recall@4 | MRR@4 | NDCG@4 |
+| :--- | :---: | :---: | :---: | :---: |
+| Popularity Baseline | 6.7% | 5.6% | 0.0347 | 0.0389 |
+| Chỉ Two-Tower | 25.0% | 16.0% | 0.1653 | 0.1463 |
+| Chỉ từ khóa (TF-IDF) | 88.3% | 71.8% | 0.7389 | 0.6794 |
+| **Trợ lý hoàn chỉnh (Two-Tower + từ khóa + bộ lọc)** | **93.3%** | **85.1%** | **0.9097** | **0.8536** |
+
+> **Nhận xét:** Two-Tower học được mức phù hợp chung (loại hình, giờ, giá, thời tiết) nhưng không nhận ra món ăn hay loại hình biểu diễn cụ thể, nên một mình nó kém hơn tìm theo từ khóa. Kết hợp cả hai cho kết quả tốt nhất. Bộ câu hỏi do người phát triển viết, còn nhỏ; nên bổ sung câu hỏi thật của người dùng.
+
+### 2. Câu hỏi mô phỏng
+
+300 ngữ cảnh sinh tự động trên **206 điểm đến** (không tính 49 điểm nhỏ không bao giờ được gợi ý), gồm **30 điểm Cold-Start** chưa từng xuất hiện khi huấn luyện. Câu chữ không trùng với tập huấn luyện, nhưng đáp án vẫn theo **cùng một luật chấm**, nên bảng này đo việc mô hình học được luật đó, không phải độ chính xác với người dùng thật.
 
 | Mô hình | Recall@5 | Recall@10 | MRR | NDCG@10 | Thỏa mãn Giờ & Giá @5 | Cold-Start Hit@10 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Popularity Baseline | 0.1580 | 0.2353 | 0.2651 | 0.1901 | 71.6% | 26.3% |
-| TF-IDF Content-Based | 0.1913 | 0.2993 | 0.4019 | 0.2591 | 82.6% | 40.0% |
-| **Two-Tower Contrastive Learning (Ours)** | **0.5700** | **0.7873** | **0.8841** | **0.7417** | **93.5%** | **56.0%** |
-
-> **Nhận xét:** So với phương pháp Content-Based (TF-IDF), mô hình Two-Tower Contrastive Learning cải thiện **+186% chỉ số NDCG@10**, **+120% MRR**, và đạt tỷ lệ **93.5% thỏa mãn đồng thời khung giờ mở cửa & ngân sách** trong Top-5 kết quả.
+| Popularity Baseline | 0.1453 | 0.1420 | 0.2305 | 0.1268 | 72.1% | 37.7% |
+| TF-IDF Content-Based | 0.3527 | 0.3875 | 0.5603 | 0.3764 | 83.9% | 51.9% |
+| **Two-Tower Contrastive Learning** | **0.8073** | **0.8134** | **0.9602** | **0.8280** | **96.7%** | **72.8%** |
 
 ---
 
@@ -159,16 +172,23 @@ python data/crawl_hanoi_pois.py
 
 # (Tùy chọn) Sinh lại dữ liệu và huấn luyện lại mô hình PyTorch
 python data/generate_training_pairs.py
-python ml/train.py
+python ml/train.py   # tự chạy luôn ml/evaluate_independent.py
 
-# Chạy bộ kiểm thử tự động (9 test cases)
+# Chạy bộ kiểm thử tự động (50 test cases)
 python -m unittest discover -s tests -v
 
 # Khởi chạy FastAPI + Web App
-uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
+cp .env.example .env.local   # rồi điền các khóa bạn cần
+uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload --env-file .env.local
 ```
 
-*(Tùy chọn)* Thiết lập biến môi trường `GEMINI_API_KEY` nếu muốn kết hợp Gemini LLM diễn đạt câu trả lời cho trợ lý ảo; nếu không cấu hình, hệ thống mặc định chạy **100% miễn phí và ổn định** bằng bộ sinh câu trả lời Grounded RAG tích hợp sẵn.
+**Quyền quản trị:** thêm, sửa, xóa điểm đến cần biến môi trường `ADMIN_API_KEY` trên máy chủ; giao diện web sẽ hỏi khóa này ở lần ghi đầu tiên (gọi API trực tiếp thì gửi qua header `X-Admin-Key`). Khi chưa đặt, các endpoint này bị tắt. Muốn gọi API từ tên miền khác, khai báo trong `ALLOWED_ORIGINS` (phân tách bằng dấu phẩy).
+
+*(Tùy chọn)* Trợ lý có thể nhờ Claude (`claude-opus-5-6`, đổi bằng `CLAUDE_MODEL`) viết câu trả lời từ các địa điểm đã tìm được. Trên máy cá nhân, chạy `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart` rồi đặt `ANTHROPIC_PROFILE=default`; trên server thì đặt `ANTHROPIC_API_KEY`. Chi phí tính vào tổ chức Claude Console của bạn, tối đa `CLAUDE_DAILY_LIMIT` câu trả lời mỗi ngày (mặc định 200). Khi chưa cấu hình hoặc gọi lỗi, trợ lý dùng câu trả lời có sẵn, miễn phí và không cần mạng.
+
+**Dữ liệu ước tính:** OpenStreetMap không có giá và thường thiếu giờ mở cửa, nên các số này là ước tính, giao diện hiện dấu `~`. Tượng, bia tưởng niệm và chuồng thú (`suggest: false`) vẫn có trên bản đồ và tìm được theo tên, nhưng không bao giờ được tự động gợi ý.
+
+**Lưu dữ liệu quản trị:** mặc định các thay đổi ghi vào `data/processed/hanoi_pois.json`. Trên Render gói miễn phí, file này mất mỗi khi server khởi động lại; hãy đặt `DATABASE_URL` trỏ tới một Postgres (ví dụ [Neon](https://neon.com), gói miễn phí). `/api/health` trả về `"storage": "postgres"` khi đã kết nối.
 
 ---
 
@@ -177,9 +197,9 @@ uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
 | Phương thức | Endpoint | Chức năng |
 | :--- | :--- | :--- |
 | `GET` | `/api/health` | Kiểm tra trạng thái hệ thống, số lượng POI và nhiệt độ $\tau$ của mô hình |
-| `GET` | `/api/pois` | Tra cứu, lọc 255+ điểm đến Hà Nội theo quận, danh mục, kinh tế đêm, từ khóa |
-| `POST` | `/api/pois` | Thêm điểm đến / sự kiện đêm mới + mã hóa Zero-Shot Contrastive tức thì |
-| `PUT` / `DELETE` | `/api/pois/{id}` | Cập nhật hoặc xóa điểm đến và đồng bộ không gian vector AI |
+| `GET` | `/api/pois` | Tra cứu, lọc 255+ điểm đến Hà Nội theo phường hoặc khu, danh mục, kinh tế đêm, từ khóa |
+| `POST` | `/api/pois` | 🔑 Thêm điểm đến / sự kiện đêm mới + mã hóa Zero-Shot Contrastive tức thì |
+| `PUT` / `DELETE` | `/api/pois/{id}` | 🔑 Cập nhật hoặc xóa điểm đến và đồng bộ không gian vector AI |
 | `POST` | `/api/recommend` | Gợi ý xếp hạng điểm đến bằng Two-Tower Contrastive Learning |
 | `POST` | `/api/optimize-itinerary` | Tối ưu lộ trình Ngày – Đêm TOPTW chống quay đầu & so sánh với Baseline |
 | `POST` | `/api/chat` | Trợ lý ảo RAG song ngữ (VI/EN) lọc chặt khung giờ sau 0h, loại hình & tài chính |
@@ -191,7 +211,7 @@ uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
 
 Dự án tích hợp sẵn pipeline **GitHub Actions CI/CD** tại `.github/workflows/ci-cd.yml` tự động chạy mỗi khi push code hoặc tạo Pull Request:
 
-1. **Lint & Test (`lint-and-test`):** Kiểm tra mã nguồn bằng `ruff`, chạy toàn bộ `pytest` unit/integration tests và kiểm tra ngưỡng chất lượng mô hình (**ML Quality Gate: `NDCG@10 > 0.65`**).
+1. **Lint & Test (`lint-and-test`):** Kiểm tra mã nguồn bằng `ruff`, chạy toàn bộ `pytest` unit/integration tests và kiểm tra ngưỡng chất lượng mô hình (**ML Quality Gate: `NDCG@10 > 0.65`**, và trợ lý phải đúng ≥ 80% câu hỏi viết tay, hơn hẳn tìm theo từ khóa).
 2. **Docker Build & Smoke Test (`docker-build-and-smoke-test`):** Build image `python:3.12-slim` + CPU PyTorch (chạy user `non-root` kèm `HEALTHCHECK`), khởi chạy container thật trên CI và kiểm tra live các API `/api/health`, `/api/recommend`, `/api/optimize-itinerary`.
 3. **Tự động phát hành Image (`ghcr.io`):** Tự động gắn tag (`latest`, `sha-<commit>`, `v*`) và đẩy Docker image lên **GitHub Container Registry** (`ghcr.io/nqming/hanoi-night-tourism-ai:latest`).
 

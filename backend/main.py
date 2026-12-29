@@ -7,13 +7,18 @@ Run locally:
 from __future__ import annotations
 
 import json
+import logging
+import os
+import re
+import secrets
 import sys
+import unicodedata
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -27,10 +32,14 @@ from backend.schemas import (
     POIUpdate,
     RecommendRequest,
 )
-from backend.storage import POIStorage
+from backend.storage import StorageWriteError, create_storage
+from data.wards import in_area, place_fields
+from ml.features import strip_accents
 from ml.inference import ContrastiveRecommender
 from ml.optimizer import optimize_itinerary
-from ml.rag_assistant import RAGTourismAssistant
+from ml.rag_assistant import RAGTourismAssistant, categories_from_text
+
+logger = logging.getLogger(__name__)
 
 FRONTEND_DIR = ROOT_DIR / "frontend"
 CRAWL_REPORT_PATH = ROOT_DIR / "data" / "processed" / "crawl_report.json"
@@ -45,18 +54,65 @@ app = FastAPI(
     version="1.0.0",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# The bundled frontend is same-origin, so cross-origin access stays off unless explicitly allowed,
+# e.g. ALLOWED_ORIGINS="https://my-site.vn,https://admin.my-site.vn"
+ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
+if ALLOWED_ORIGINS:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=ALLOWED_ORIGINS,
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
+        allow_headers=["Content-Type", "X-Admin-Key"],
+    )
 
 # Initialize stateful services
-storage = POIStorage()
+storage = create_storage()
 recommender = ContrastiveRecommender()
+# The saved .npz only reflects the data at training time; re-encode so that POIs edited or
+# added since then are not ranked with stale vectors after a restart.
+recommender.refresh_poi_embeddings(storage.list_all())
 assistant = RAGTourismAssistant(recommender)
+
+
+@app.exception_handler(StorageWriteError)
+def storage_write_failed(_request: Request, exc: StorageWriteError) -> JSONResponse:
+    logger.error("Cannot save POI change: %s", exc)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Máy chủ không ghi được dữ liệu nên thay đổi chưa được lưu."},
+    )
+
+
+def require_admin(x_admin_key: Optional[str] = Header(default=None)) -> None:
+    """Guard write endpoints. Fails closed when ADMIN_API_KEY is not configured."""
+    expected = os.getenv("ADMIN_API_KEY", "").strip()
+    if not expected:
+        raise HTTPException(
+            status_code=503,
+            detail="Chức năng quản trị đang tắt. Hãy đặt biến môi trường ADMIN_API_KEY trên máy chủ.",
+        )
+    if not x_admin_key or not secrets.compare_digest(x_admin_key.encode(), expected.encode()):
+        raise HTTPException(status_code=401, detail="Khóa quản trị không đúng hoặc bị thiếu.")
+
+
+def locate(poi: Dict[str, Any]) -> Dict[str, Any]:
+    fields = place_fields(poi)
+    if not fields:
+        raise HTTPException(status_code=422, detail="Vị trí này nằm ngoài Hà Nội.")
+    return {**poi, **fields}
+
+
+def ensure_valid_schedule(open_hour: float, close_hour: float, duration_min: int) -> None:
+    if close_hour <= open_hour:
+        raise HTTPException(
+            status_code=400,
+            detail="Giờ đóng cửa phải lớn hơn giờ mở cửa (với giờ qua đêm, nhập 24 + giờ, ví dụ 26.0 = 02:00 sáng).",
+        )
+    if (close_hour - open_hour) * 60 < duration_min:
+        raise HTTPException(
+            status_code=400,
+            detail="Thời lượng tham quan dài hơn thời gian mở cửa nên không thể xếp vào lịch trình.",
+        )
 
 
 @app.get("/api/health", tags=["System"])
@@ -66,8 +122,15 @@ def health_check() -> Dict[str, Any]:
         "service": "hanoi-night-tourism-ai",
         "model": "Two-Tower Contrastive Learning (PyTorch InfoNCE)",
         "total_pois": len(storage.list_all()),
+        "storage": storage.backend,
         "temperature": round(recommender.model.temperature, 4),
     }
+
+
+def _search_text(poi: Dict[str, Any]) -> str:
+    fields = ("name", "name_en", "address", "ward", "district", "description_vi", "description_en")
+    parts = [str(poi.get(f) or "") for f in fields] + list(poi.get("tags", []))
+    return unicodedata.normalize("NFC", "\n".join(parts)).lower()
 
 
 @app.get("/api/pois", tags=["POIs & Night Economy Management"])
@@ -81,22 +144,22 @@ def list_pois(
     pois = storage.list_all()
     if category and category != "all":
         pois = [p for p in pois if p["category"] == category]
-    if district and district != "all":
-        pois = [p for p in pois if p["district"] == district]
+    if district:
+        pois = [p for p in pois if in_area(p, district)]
     if night_only:
         pois = [p for p in pois if p.get("is_night_economy")]
-    if q:
-        needle = q.strip().lower()
-        pois = [
-            p
-            for p in pois
-            if needle in p["name"].lower()
-            or needle in p.get("name_en", "").lower()
-            or needle in p.get("description_vi", "").lower()
-            or needle in p.get("description_en", "").lower()
-            or needle in p.get("district", "").lower()
-            or any(needle in t.lower() for t in p.get("tags", []))
-        ]
+    needle = unicodedata.normalize("NFC", q or "").strip().lower()
+    needle = re.sub(r"^(quận|quan)\s+(?=(hoàn|hoan|ba|tây|tay|đống|dong|hai|cầu|cau) )", "", needle)  # former districts
+    if needle:
+        texts = [(p, _search_text(p)) for p in pois]
+        exact = [p for p, text in texts if needle in text]
+        # Typed without accents ("ho guom"): also match accented text, after the literal matches
+        folded = (
+            [p for p, text in texts if needle not in text and needle in strip_accents(text)]
+            if strip_accents(needle) == needle
+            else []
+        )
+        pois = exact + folded
     return {"total": len(pois), "items": pois[:limit]}
 
 
@@ -108,26 +171,48 @@ def get_poi(poi_id: str) -> Dict[str, Any]:
     return poi
 
 
-@app.post("/api/pois", tags=["POIs & Night Economy Management"], status_code=201)
+@app.post(
+    "/api/pois",
+    tags=["POIs & Night Economy Management"],
+    status_code=201,
+    dependencies=[Depends(require_admin)],
+)
 def create_poi(payload: POICreate) -> Dict[str, Any]:
-    if payload.close_hour <= payload.open_hour:
-        raise HTTPException(status_code=400, detail="Giờ đóng cửa phải lớn hơn giờ mở cửa (với giờ qua đêm, nhập 24 + giờ, ví dụ 26.0 = 02:00 sáng).")
-    created = storage.create(payload.model_dump())
+    ensure_valid_schedule(payload.open_hour, payload.close_hour, payload.duration_min)
+    created = storage.create(locate({**payload.model_dump(), "id": ""}))
     # Immediately project the new POI into the Contrastive Learning embedding space (Zero-Shot Cold Start!)
     recommender.encode_single_poi(created)
     return {"message": "Đã thêm điểm đến và cập nhật vector Contrastive Embedding thành công.", "poi": created}
 
 
-@app.put("/api/pois/{poi_id}", tags=["POIs & Night Economy Management"])
+@app.put(
+    "/api/pois/{poi_id}",
+    tags=["POIs & Night Economy Management"],
+    dependencies=[Depends(require_admin)],
+)
 def update_poi(poi_id: str, payload: POIUpdate) -> Dict[str, Any]:
-    updated = storage.update(poi_id, payload.model_dump(exclude_unset=True))
+    existing = storage.get(poi_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Không tìm thấy địa điểm để cập nhật.")
+    updates = payload.model_dump(exclude_unset=True, exclude_none=True)
+    schedule_fields = ("open_hour", "close_hour", "duration_min")
+    if any(k in updates for k in schedule_fields):
+        ensure_valid_schedule(*(updates.get(k, existing[k]) for k in schedule_fields))
+    if any(k in updates for k in ("lat", "lon", "address")):
+        moved = locate({**existing, **updates})
+        updates.update({k: moved[k] for k in ("ward", "district", "address")})
+    updated = storage.update(poi_id, updates)
     if not updated:
         raise HTTPException(status_code=404, detail="Không tìm thấy địa điểm để cập nhật.")
     recommender.encode_single_poi(updated)
     return {"message": "Đã cập nhật điểm đến và làm mới vector AI.", "poi": updated}
 
 
-@app.delete("/api/pois/{poi_id}", tags=["POIs & Night Economy Management"])
+@app.delete(
+    "/api/pois/{poi_id}",
+    tags=["POIs & Night Economy Management"],
+    dependencies=[Depends(require_admin)],
+)
 def delete_poi(poi_id: str) -> Dict[str, Any]:
     ok = storage.delete(poi_id)
     if not ok:
@@ -140,6 +225,7 @@ def delete_poi(poi_id: str) -> Dict[str, Any]:
 def recommend_pois(req: RecommendRequest) -> Dict[str, Any]:
     if req.end_hour <= req.start_hour:
         raise HTTPException(status_code=400, detail="Giờ kết thúc phải lớn hơn giờ bắt đầu.")
+    req.preferred_categories = req.preferred_categories or categories_from_text(req.query_text)
     pois = storage.list_all()
     results = recommender.recommend(
         ctx=req.model_dump(),
@@ -160,33 +246,47 @@ def recommend_pois(req: RecommendRequest) -> Dict[str, Any]:
 def optimize_trip(req: OptimizeItineraryRequest) -> Dict[str, Any]:
     if req.end_hour <= req.start_hour:
         raise HTTPException(status_code=400, detail="Giờ kết thúc phải lớn hơn giờ bắt đầu.")
+    req.preferred_categories = req.preferred_categories or categories_from_text(req.query_text)
     pois = storage.list_all()
-    ranked = recommender.recommend(
-        ctx=req.model_dump(),
-        pois=pois,
-        top_k=40,
-        enforce_open_window=False,
-        only_night_economy=req.only_night_economy,
-    )
-    result = optimize_itinerary(
-        ranked_candidates=ranked,
-        all_pois=pois,
-        start_hour=req.start_hour,
-        end_hour=req.end_hour,
-        budget_vnd=req.budget_vnd,
-        max_stops=req.max_stops,
-        transport_mode=req.transport_mode,
-        start_lat=req.start_lat,
-        start_lon=req.start_lon,
-        weather=req.weather,
-    )
-    return result
+
+    def solve(candidate_pois: List[Dict[str, Any]]) -> Dict[str, Any]:
+        ranked = recommender.recommend(
+            ctx=req.model_dump(),
+            pois=candidate_pois,
+            top_k=len(candidate_pois),  # the optimizer drops infeasible venues before truncating
+            enforce_open_window=False,
+            only_night_economy=req.only_night_economy,
+        )
+        return optimize_itinerary(
+            ranked_candidates=ranked,
+            all_pois=pois,
+            start_hour=req.start_hour,
+            end_hour=req.end_hour,
+            budget_vnd=req.budget_vnd,
+            max_stops=req.max_stops,
+            transport_mode=req.transport_mode,
+            start_lat=req.start_lat,
+            start_lon=req.start_lon,
+            weather=req.weather,
+            preferred_categories=req.preferred_categories,
+        )
+
+    if req.preferred_district == "all":
+        return {**solve(pois), "district_relaxed": False}
+
+    # A chosen area is a hard filter; the optimizer's distance penalty would otherwise pull
+    # the route back towards the start point. Only widen the search if nothing there is feasible.
+    result = solve([p for p in pois if in_area(p, req.preferred_district)])
+    if result["optimized"]["stops"]:
+        return {**result, "district_relaxed": False}
+    return {**solve(pois), "district_relaxed": True}
 
 
 @app.post("/api/chat", tags=["Bilingual RAG AI Assistant"])
 def chat_assistant(req: ChatRequest) -> Dict[str, Any]:
     pois = storage.list_all()
-    return assistant.answer(message=req.message, pois=pois, lang=req.lang)
+    history = [turn.model_dump() for turn in req.history]
+    return assistant.answer(message=req.message, pois=pois, lang=req.lang, history=history)
 
 
 @app.get("/api/metrics", tags=["Analytics & Evaluation"])

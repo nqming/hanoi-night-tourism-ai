@@ -275,8 +275,7 @@ def compute_compatibility_score(ctx: Dict[str, Any], poi: Dict[str, Any]) -> Tup
         else:
             score -= 0.3
 
-    # 7. Quality & authentic popularity prior
-    score += (poi["rating"] - 4.0) * 0.8
+    # 7. Editorial prior: hand-picked places are favoured over raw OSM entries
     if poi["source"].startswith("curated"):
         score += 0.4
 
@@ -286,7 +285,8 @@ def compute_compatibility_score(ctx: Dict[str, Any], poi: Dict[str, Any]) -> Tup
 def generate_dataset(num_queries: int = 2000, seed: int = 42) -> Dict[str, Any]:
     rng = random.Random(seed)
     with POIS_PATH.open("r", encoding="utf-8") as f:
-        pois: List[Dict[str, Any]] = json.load(f)
+        # Minor sights are never recommended, so they must not be learned as good answers
+        pois: List[Dict[str, Any]] = [p for p in json.load(f) if p.get("suggest") is not False]
 
     # Hold out 15% of POIs as Cold-Start evaluation POIs (never seen during training!)
     poi_ids = [p["id"] for p in pois]
@@ -295,6 +295,12 @@ def generate_dataset(num_queries: int = 2000, seed: int = 42) -> Dict[str, Any]:
     n_cold = max(6, int(len(pois) * 0.15))
     cold_start_poi_ids = set(shuffled_ids[:n_cold])
     train_pool_pois = [p for p in pois if p["id"] not in cold_start_poi_ids]
+
+    # Every query wording belongs to exactly one split, so val/test never repeat a training sentence
+    wordings: Dict[str, Dict[str, List[str]]] = {}
+    for persona in PERSONAS:
+        queries = rng.sample(persona["queries"], len(persona["queries"]))
+        wordings[persona["name"]] = {"val": queries[:1], "test": queries[1:3], "train": queries[3:]}
 
     samples: List[Dict[str, Any]] = []
 
@@ -311,11 +317,21 @@ def generate_dataset(num_queries: int = 2000, seed: int = 42) -> Dict[str, Any]:
         if persona["name"] == "west_lake_chill":
             pref_dist = rng.choice(["Tây Hồ", "Ba Đình", "all"])
         elif rng.random() < 0.35:
-            pref_dist = rng.choice(["Hoàn Kiếm", "Ba Đình", "Tây Hồ", "Đống Đa", "Hai Bà Trưng"])
+            pref_dist = rng.choice(DISTRICTS)
         else:
             pref_dist = "all"
 
-        base_query = rng.choice(persona["queries"])
+        # Determine split: 75% train, 10% val, 15% test
+        if q_idx < int(num_queries * 0.75):
+            split = "train"
+        elif q_idx < int(num_queries * 0.85):
+            split = "val"
+        else:
+            split = "test"
+        # Only the test split may retrieve Cold-Start POIs
+        candidate_pois = pois if split == "test" else train_pool_pois
+
+        base_query = rng.choice(wordings[persona["name"]][split])
         # Add contextual natural-language modifiers for rich semantic training
         modifiers = []
         if pref_dist != "all":
@@ -344,17 +360,6 @@ def generate_dataset(num_queries: int = 2000, seed: int = 42) -> Dict[str, Any]:
             "preferred_district": pref_dist,
         }
 
-        # Determine split: 75% train, 10% val, 15% test
-        if q_idx < int(num_queries * 0.75):
-            split = "train"
-            candidate_pois = train_pool_pois
-        elif q_idx < int(num_queries * 0.85):
-            split = "val"
-            candidate_pois = train_pool_pois
-        else:
-            split = "test"
-            candidate_pois = pois  # Includes Cold-Start POIs!
-
         scored = []
         for p in candidate_pois:
             s, viols = compute_compatibility_score(ctx, p)
@@ -366,8 +371,10 @@ def generate_dataset(num_queries: int = 2000, seed: int = 42) -> Dict[str, Any]:
             positives = scored[:3]
 
         # Top positive(s) for retrieval evaluation
-        top_pos = positives[: min(5, len(positives))]
-        chosen_pos = rng.choice(top_pos[: min(3, len(top_pos))])[2]
+        # Keep everything tied with the 5th best: cutting inside a tie would be arbitrary
+        cutoff = positives[min(5, len(positives)) - 1][0] - 1e-9
+        top_pos = [item for item in positives if item[0] >= cutoff]
+        chosen_pos = rng.choice(top_pos)[2]
 
         # Hard negatives: POIs that violate time, budget, weather, or category
         hard_negs = [

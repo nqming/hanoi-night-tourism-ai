@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 CategoryType = Literal[
     "heritage_night",
@@ -16,17 +16,21 @@ CategoryType = Literal[
     "daytime_heritage",
 ]
 
+TagType = Annotated[str, Field(min_length=1, max_length=60)]
+
 CompanionType = Literal["solo", "couple", "friends", "family"]
 WeatherType = Literal["clear", "cool", "rainy"]
 TransportType = Literal["walk", "motorbike", "car"]
 
 
 class POICreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     name: str = Field(..., min_length=2, max_length=200)
     name_en: Optional[str] = Field(default=None, max_length=200)
     category: CategoryType = "heritage_night"
-    district: str = Field(default="Hoàn Kiếm", min_length=2, max_length=80)
-    address: str = Field(default="Trung tâm Hà Nội", max_length=260)
+    # Street part only: the server adds the ward, which it looks up from the coordinates
+    address: str = Field(default="", max_length=260)
     lat: float = Field(..., ge=20.90, le=21.15)
     lon: float = Field(..., ge=105.70, le=105.98)
     open_hour: float = Field(default=18.0, ge=0.0, le=24.0)
@@ -34,20 +38,22 @@ class POICreate(BaseModel):
     is_night_economy: bool = True
     avg_cost_vnd: int = Field(default=100000, ge=0, le=10_000_000)
     duration_min: int = Field(default=60, ge=15, le=240)
-    rating: float = Field(default=4.6, ge=1.0, le=5.0)
-    review_count: int = Field(default=100, ge=0)
+    # Left empty unless the admin has a real source
+    rating: Optional[float] = Field(default=None, ge=1.0, le=5.0)
+    review_count: Optional[int] = Field(default=None, ge=0)
     indoor: bool = False
-    tags: List[str] = Field(default_factory=list)
+    tags: List[TagType] = Field(default_factory=list, max_length=20)
     description_vi: str = Field(default="Điểm trải nghiệm du lịch đêm tại Hà Nội.", max_length=1500)
     description_en: str = Field(default="Hanoi night tourism destination.", max_length=1500)
 
 
 class POIUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     name: Optional[str] = Field(default=None, min_length=2, max_length=200)
     name_en: Optional[str] = Field(default=None, max_length=200)
     category: Optional[CategoryType] = None
-    district: Optional[str] = None
-    address: Optional[str] = None
+    address: Optional[str] = Field(default=None, max_length=260)
     lat: Optional[float] = Field(default=None, ge=20.90, le=21.15)
     lon: Optional[float] = Field(default=None, ge=105.70, le=105.98)
     open_hour: Optional[float] = Field(default=None, ge=0.0, le=24.0)
@@ -57,9 +63,9 @@ class POIUpdate(BaseModel):
     duration_min: Optional[int] = Field(default=None, ge=15, le=240)
     rating: Optional[float] = Field(default=None, ge=1.0, le=5.0)
     indoor: Optional[bool] = None
-    tags: Optional[List[str]] = None
-    description_vi: Optional[str] = None
-    description_en: Optional[str] = None
+    tags: Optional[List[TagType]] = Field(default=None, max_length=20)
+    description_vi: Optional[str] = Field(default=None, max_length=1500)
+    description_en: Optional[str] = Field(default=None, max_length=1500)
 
 
 class RecommendRequest(BaseModel):
@@ -73,7 +79,7 @@ class RecommendRequest(BaseModel):
     companion: CompanionType = "friends"
     weather: WeatherType = "clear"
     preferred_categories: List[CategoryType] = Field(
-        default_factory=lambda: ["heritage_night", "night_food", "walking_market"]
+        default_factory=list, description="Leave empty to use the kinds of places named in query_text"
     )
     preferred_district: str = "all"
     top_k: int = Field(default=10, ge=1, le=50)
@@ -93,7 +99,7 @@ class OptimizeItineraryRequest(BaseModel):
     companion: CompanionType = "friends"
     weather: WeatherType = "clear"
     preferred_categories: List[CategoryType] = Field(
-        default_factory=lambda: ["heritage_night", "night_food", "walking_market", "nightlife_cafe"]
+        default_factory=list, description="Leave empty to use the kinds of places named in query_text"
     )
     preferred_district: str = "all"
     transport_mode: TransportType = "motorbike"
@@ -102,6 +108,15 @@ class OptimizeItineraryRequest(BaseModel):
     only_night_economy: bool = False
 
 
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=6000)
+    poi_ids: List[str] = Field(default_factory=list, max_length=10)  # places shown with an answer
+
+
 class ChatRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     message: str = Field(..., min_length=2, max_length=800)
     lang: Optional[Literal["vi", "en"]] = None
+    history: List[ChatTurn] = Field(default_factory=list, max_length=20)  # oldest first

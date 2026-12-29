@@ -52,10 +52,10 @@ Instead of relying on static top-10 lists or naive keyword search, the platform 
 | :--- | :--- |
 | 🧠 **Two-Tower Contrastive Learning** | PyTorch Residual Dual-Encoder projecting bilingual queries + temporal/budget/weather context and POI embeddings into a shared L2-normalized space. Supports **Zero-Shot Cold-Start** encoding for newly added night events. |
 | 🧭 **Anti-Backtracking TOPTW Solver** | Multi-objective Beam Search + Exact Permutation ($k!$) & 2-Opt refinement. Strictly respects opening hours (including past-midnight wrap-around `00:00–05:00`), budget caps, weather (indoor priority when raining), and start-proximity ordering. |
-| 🎨 **Multi-Color Parallel Street Routing** | Every leg (`S → #1`, `#1 → #2`, ...) renders in a distinct high-contrast color along real Hanoi streets via **OSRM**. Overlapping road corridors are automatically shifted along the road's canonical normal vector into parallel lanes. |
+| 🎨 **Multi-Color Parallel Street Routing** | Every leg (`S → #1`, `#1 → #2`, ...) renders in a distinct high-contrast color along real Hanoi streets via **OSRM**. Legs that share a street lie side by side, a fixed number of pixels apart at every zoom. Legs under 300 m and pedestrian streets use walking routes; dotted lines are the parts done on foot. |
 | 📍 **Dynamic Start Location** | Supports **Browser GPS Geolocation** with automatic Nominatim reverse geocoding, **free-text Hanoi address search**, and **interactive map clicking / draggable `S` marker**. |
 | 🎙️ **Voice-Enabled Grounded RAG** | Bilingual (VI/EN) semantic retrieval assistant with strict intent parsing (e.g., *"sau 0h đêm đi ăn gì với tài chính 50k"* → filters strictly to open `night_food` venues `≤ 50,000đ` after `00:00 (+1)`), plus Web Speech API Mic & TTS playback. |
-| 🗺️ **255 Real Crawled Hanoi POIs** | Automated crawler aggregating **OpenStreetMap Overpass API** + **Wikipedia REST API** + curated flagship night tours (`228` Night Economy POIs across 6 central Hanoi districts) with live Admin CRUD. |
+| 🗺️ **255 Real Crawled Hanoi POIs** | Automated crawler aggregating **OpenStreetMap Overpass API** + **Wikipedia REST API** + curated flagship night tours (`224` Night Economy POIs across 24 Hanoi wards, using the boundaries in force since July 2025) with live Admin CRUD. |
 | 📊 **Evaluation & Analytics Dashboard** | Built-in interactive Chart.js analytics plotting InfoNCE training convergence, Benchmark comparisons (`NDCG@10`, `MRR`, `Recall@K`, `Cold-Start Hit@10`), and Before-vs-After route optimization gains. |
 
 ---
@@ -115,15 +115,28 @@ subject to strict opening-hour feasibility across overnight windows ($t \in [6.0
 
 ## 📊 Benchmark Results
 
-Evaluated on a held-out test split of **300 unseen user-context queries** across **255 Hanoi POIs**, including **38 Zero-Shot Cold-Start POIs** never seen during training:
+### 1. Natural questions (primary measure)
+
+**60 hand-written questions** phrased the way visitors ask ([data/eval/independent_queries.json](data/eval/independent_queries.json)). They share neither wording nor scoring rule with the training data and go through the assistant's own parser. The blending weight was chosen on 35 separate `dev` questions.
+
+| System | Correct place in the 4 shown | Recall@4 | MRR@4 | NDCG@4 |
+| :--- | :---: | :---: | :---: | :---: |
+| Popularity Baseline | 6.7% | 5.6% | 0.0347 | 0.0389 |
+| Two-Tower alone | 25.0% | 16.0% | 0.1653 | 0.1463 |
+| Keywords alone (TF-IDF) | 88.3% | 71.8% | 0.7389 | 0.6794 |
+| **Full assistant (Two-Tower + keywords + filters)** | **93.3%** | **85.1%** | **0.9097** | **0.8536** |
+
+> **Key Takeaway:** the Two-Tower model learns the general fit (kind of place, hours, price, weather) but does not recognise a specific dish or show, so on its own it is worse than keyword search. Combining both works best. The questions were written by the developers and the set is small; adding real user questions is encouraged.
+
+### 2. Simulated questions
+
+300 generated contexts across **206 Hanoi POIs** (the 49 minor sights that are never recommended are left out), including **30 Cold-Start POIs** never seen during training. The wording does not overlap with training, but the answers come from **the same scoring rule**, so this table shows how well the model learned that rule, not its accuracy for real users.
 
 | Model | Recall@5 | Recall@10 | MRR | NDCG@10 | Constraint Sat. @5 | Cold-Start Hit@10 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Popularity Baseline | 0.1580 | 0.2353 | 0.2651 | 0.1901 | 71.6% | 26.3% |
-| TF-IDF Content-Based | 0.1913 | 0.2993 | 0.4019 | 0.2591 | 82.6% | 40.0% |
-| **Two-Tower Contrastive Learning (Ours)** | **0.5700** | **0.7873** | **0.8841** | **0.7417** | **93.5%** | **56.0%** |
-
-> **Key Takeaway:** Compared to the TF-IDF Content-Based baseline, our Two-Tower Contrastive Learning model achieves **+186% relative gain in NDCG@10**, **+120% in MRR**, and **93.5% time-window & budget constraint satisfaction** in Top-5 results.
+| Popularity Baseline | 0.1453 | 0.1420 | 0.2305 | 0.1268 | 72.1% | 37.7% |
+| TF-IDF Content-Based | 0.3527 | 0.3875 | 0.5603 | 0.3764 | 83.9% | 51.9% |
+| **Two-Tower Contrastive Learning** | **0.8073** | **0.8134** | **0.9602** | **0.8280** | **96.7%** | **72.8%** |
 
 ---
 
@@ -155,16 +168,23 @@ python data/crawl_hanoi_pois.py
 
 # (Optional) Regenerate contrastive triplets & retrain PyTorch model
 python data/generate_training_pairs.py
-python ml/train.py
+python ml/train.py   # also runs ml/evaluate_independent.py
 
-# Run full unit & integration test suite (9 tests)
+# Run full unit & integration test suite (50 tests)
 python -m unittest discover -s tests -v
 
 # Launch FastAPI + Frontend server
-uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
+cp .env.example .env.local   # then fill in the keys you need
+uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload --env-file .env.local
 ```
 
-*(Optional)* Set `GEMINI_API_KEY` in your environment to enable Gemini LLM phrasing on top of the grounded Contrastive RAG retriever; without a key, the built-in local grounded RAG engine runs 100% free and offline.
+**Admin access:** adding, editing and deleting POIs requires the `ADMIN_API_KEY` environment variable on the server; the web app asks for this key on the first write (API clients send it as the `X-Admin-Key` header). While it is unset, those endpoints stay disabled. To call the API from another domain, list it in `ALLOWED_ORIGINS` (comma-separated).
+
+*(Optional)* The chat can have Claude (`claude-opus-5-6`, change it with `CLAUDE_MODEL`) write its answers from the places the retriever found. On your own computer run `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart` and set `ANTHROPIC_PROFILE=default`; on a server set `ANTHROPIC_API_KEY`. Usage is billed to your Claude Console organization, capped at `CLAUDE_DAILY_LIMIT` answers a day (default 200). Without a credential, or when a call fails, the built-in answers are used, free and offline.
+
+**Estimated data:** OpenStreetMap has no prices and often no opening hours, so those are estimates, shown with `~`. Statues, plaques and zoo enclosures (`suggest: false`) stay on the map and can be found by name, but are never recommended.
+
+**Where admin changes are stored:** by default in `data/processed/hanoi_pois.json`. On Render's free plan that file is lost on every restart, so set `DATABASE_URL` to a Postgres database (for example [Neon](https://neon.com), free plan). `/api/health` reports `"storage": "postgres"` once connected.
 
 ---
 
@@ -173,9 +193,9 @@ uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `GET` | `/api/health` | Service healthcheck, POI count, and learned Contrastive temperature $\tau$ |
-| `GET` | `/api/pois` | Query/filter 255+ Hanoi POIs by district, category, night-only, or keyword |
-| `POST` | `/api/pois` | Add a new destination/night event + instant Zero-Shot Contrastive encoding |
-| `PUT` / `DELETE` | `/api/pois/{id}` | Update or remove a POI and sync the vector index |
+| `GET` | `/api/pois` | Query/filter 255+ Hanoi POIs by ward or area, category, night-only, or keyword |
+| `POST` | `/api/pois` | 🔑 Add a new destination/night event + instant Zero-Shot Contrastive encoding |
+| `PUT` / `DELETE` | `/api/pois/{id}` | 🔑 Update or remove a POI and sync the vector index |
 | `POST` | `/api/recommend` | Two-Tower Contrastive Learning ranked POI recommendations |
 | `POST` | `/api/optimize-itinerary` | Anti-backtracking TOPTW Day-to-Night itinerary + Naive Baseline comparison |
 | `POST` | `/api/chat` | Grounded Bilingual (VI/EN) RAG Assistant with strict time/budget/category parsing |
@@ -198,7 +218,7 @@ curl -X POST http://localhost:8000/api/chat \
 
 The repository ships with a complete production **GitHub Actions CI/CD pipeline** (`.github/workflows/ci-cd.yml`) triggered on every push and pull request:
 
-1. **Lint & Test (`lint-and-test`)**: Runs `ruff` static analysis, executes all `pytest` unit & FastAPI integration tests, and enforces a strict **ML Quality Gate** (`NDCG@10 > 0.65`).
+1. **Lint & Test (`lint-and-test`)**: Runs `ruff` static analysis, executes all `pytest` unit & FastAPI integration tests, and enforces a strict **ML Quality Gate** (`NDCG@10 > 0.65`, plus at least 80% of the hand-written questions answered correctly and better than keyword search).
 2. **Docker Build & Live Smoke Test (`docker-build-and-smoke-test`)**: Builds the non-root `python:3.12-slim` + CPU PyTorch image via Buildx cache, spins up a real container, and validates live HTTP responses from `/api/health`, `/api/recommend`, and `/api/optimize-itinerary`.
 3. **Automated Registry Publishing (`ghcr.io`)**: Automatically tags (`latest`, `sha-<commit>`, `v*`) and pushes verified images to **GitHub Container Registry** (`ghcr.io/nqming/hanoi-night-tourism-ai:latest`).
 
@@ -212,6 +232,7 @@ hanoi-night-tourism-ai/
 ├── Dockerfile                      # Production container (Python 3.12 + CPU PyTorch + non-root + healthcheck)
 ├── docker-compose.yml              # One-command deployment with persistent POI volume
 ├── data/
+│   ├── wards.py, hanoi_wards.json  # Current wards (July 2025), looked up from coordinates (OpenStreetMap, ODbL)
 │   ├── curated_hanoi_night.py      # 60 curated flagship Hanoi Night Economy venues
 │   ├── crawl_hanoi_pois.py         # Automated OpenStreetMap Overpass + Wikipedia crawler
 │   ├── generate_training_pairs.py  # Bilingual Positive & Hard-Negative triplet generator

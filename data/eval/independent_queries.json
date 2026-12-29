@@ -1,0 +1,1185 @@
+{
+  "about": "Câu hỏi viết tay theo cách du khách hay hỏi, không lấy từ mẫu câu huấn luyện và không dùng luật chấm của data/generate_training_pairs.py. Một địa điểm là đáp án đúng khi thỏa mọi điều kiện trong relevant_if ('match' là regex tìm trong tên và thẻ). Chỉ dùng 'dev' để tinh chỉnh; 'test' chỉ để báo cáo kết quả. Hãy bổ sung câu hỏi thật của người dùng.",
+  "dev": [
+    {
+      "id": "dev_001",
+      "query": "đói bụng quá, muốn tô bún riêu nóng buổi tối",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "bún riêu",
+        "open_between": [
+          19,
+          23
+        ]
+      }
+    },
+    {
+      "id": "dev_002",
+      "query": "xôi đêm còn bán lúc 1h không",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "xôi",
+        "open_between": [
+          24.5,
+          26
+        ]
+      }
+    },
+    {
+      "id": "dev_003",
+      "query": "gà rán tối nay",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "fried_chicken|kfc",
+        "open_between": [
+          18,
+          22
+        ]
+      }
+    },
+    {
+      "id": "dev_004",
+      "query": "steak dinner for our anniversary",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "steak",
+        "open_between": [
+          18,
+          21
+        ]
+      }
+    },
+    {
+      "id": "dev_005",
+      "query": "mì vằn thắn ở đâu",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "vằn thắn|wonton"
+      }
+    },
+    {
+      "id": "dev_006",
+      "query": "Korean BBQ buffet tonight",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "korean",
+        "open_between": [
+          18,
+          22
+        ]
+      }
+    },
+    {
+      "id": "dev_007",
+      "query": "banh cuon nong toi nay",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "bánh cuốn",
+        "open_between": [
+          19,
+          23
+        ]
+      }
+    },
+    {
+      "id": "dev_008",
+      "query": "kebab lúc 3h sáng có không",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "kebab",
+        "open_between": [
+          26.5,
+          28
+        ]
+      }
+    },
+    {
+      "id": "dev_009",
+      "query": "bánh giò nóng ở Cầu Giấy",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "bánh giò"
+      }
+    },
+    {
+      "id": "dev_010",
+      "query": "chỗ nào có gà tần ăn khuya",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "gà tần",
+        "open_between": [
+          22,
+          25
+        ]
+      }
+    },
+    {
+      "id": "dev_011",
+      "query": "ăn tối ở Ba Đình tầm 100k đổ lại",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "district": "Ba Đình",
+        "open_between": [
+          18,
+          22
+        ],
+        "max_cost_vnd": 100000
+      }
+    },
+    {
+      "id": "dev_012",
+      "query": "late dinner in Dong Da after 11pm",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "district": "Đống Đa",
+        "open_between": [
+          23,
+          25
+        ]
+      }
+    },
+    {
+      "id": "dev_013",
+      "query": "ăn sáng 7h phở",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "phở|pho ",
+        "open_between": [
+          7,
+          9
+        ]
+      }
+    },
+    {
+      "id": "dev_014",
+      "query": "nem nướng bánh tráng",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "nem nướng|bánh tráng"
+      }
+    },
+    {
+      "id": "dev_015",
+      "query": "bia hơi chiều tối ở Ba Đình",
+      "relevant_if": {
+        "categories": [
+          "nightlife_cafe"
+        ],
+        "match": "bia|beer|biergarten",
+        "district": "Ba Đình",
+        "open_between": [
+          17,
+          20
+        ]
+      }
+    },
+    {
+      "id": "dev_016",
+      "query": "cafe with acoustic live music",
+      "relevant_if": {
+        "categories": [
+          "nightlife_cafe"
+        ],
+        "match": "acoustic"
+      }
+    },
+    {
+      "id": "dev_017",
+      "query": "speakeasy bar",
+      "relevant_if": {
+        "categories": [
+          "nightlife_cafe"
+        ],
+        "match": "speakeasy"
+      }
+    },
+    {
+      "id": "dev_018",
+      "query": "cà phê cốt dừa",
+      "relevant_if": {
+        "categories": [
+          "nightlife_cafe"
+        ],
+        "match": "cốt dừa"
+      }
+    },
+    {
+      "id": "dev_019",
+      "query": "cà phê ở Hai Bà Trưng buổi tối",
+      "relevant_if": {
+        "categories": [
+          "nightlife_cafe"
+        ],
+        "match": "\\b(cà phê|coffee|cafe)\\b",
+        "district": "Hai Bà Trưng",
+        "open_between": [
+          18,
+          22
+        ]
+      }
+    },
+    {
+      "id": "dev_020",
+      "query": "trà với bánh ngọt buổi tối ở Ba Đình",
+      "relevant_if": {
+        "categories": [
+          "nightlife_cafe"
+        ],
+        "match": "tea|cake",
+        "district": "Ba Đình",
+        "open_between": [
+          18,
+          22
+        ]
+      }
+    },
+    {
+      "id": "dev_021",
+      "query": "nightclub to dance until late",
+      "relevant_if": {
+        "categories": [
+          "nightlife_cafe"
+        ],
+        "match": "nightclub",
+        "open_between": [
+          23,
+          26
+        ]
+      }
+    },
+    {
+      "id": "dev_022",
+      "query": "tour đêm về văn học, thơ ca",
+      "relevant_if": {
+        "categories": [
+          "heritage_night"
+        ],
+        "match": "văn học"
+      }
+    },
+    {
+      "id": "dev_023",
+      "query": "đi đền ở hồ Gươm buổi tối",
+      "relevant_if": {
+        "categories": [
+          "heritage_night"
+        ],
+        "match": "ngọc sơn"
+      }
+    },
+    {
+      "id": "dev_024",
+      "query": "old merchant house in the old quarter",
+      "relevant_if": {
+        "match": "nhà cổ|ancient house"
+      }
+    },
+    {
+      "id": "dev_025",
+      "query": "xem phim ở Đống Đa tối nay",
+      "relevant_if": {
+        "categories": [
+          "culture_art"
+        ],
+        "match": "cinema",
+        "district": "Đống Đa",
+        "open_between": [
+          18,
+          21
+        ]
+      }
+    },
+    {
+      "id": "dev_026",
+      "query": "murals street art free",
+      "relevant_if": {
+        "categories": [
+          "culture_art"
+        ],
+        "match": "bích họa|mural"
+      }
+    },
+    {
+      "id": "dev_027",
+      "query": "nhà thờ kiến trúc gothic",
+      "relevant_if": {
+        "match": "nhà thờ|cathedral"
+      }
+    },
+    {
+      "id": "dev_028",
+      "query": "tượng vua Lý Thái Tổ",
+      "relevant_if": {
+        "match": "lý thái tổ"
+      }
+    },
+    {
+      "id": "dev_029",
+      "query": "museum about ethnic minorities",
+      "relevant_if": {
+        "match": "dân tộc|ethnology"
+      }
+    },
+    {
+      "id": "dev_030",
+      "query": "ăn bánh tôm ngắm hồ",
+      "relevant_if": {
+        "match": "bánh tôm|shrimp"
+      }
+    },
+    {
+      "id": "dev_031",
+      "query": "đi dạo phố đi bộ quận Hai Bà Trưng",
+      "relevant_if": {
+        "categories": [
+          "walking_market"
+        ],
+        "match": "phố đi bộ",
+        "district": "Hai Bà Trưng"
+      }
+    },
+    {
+      "id": "dev_032",
+      "query": "chợ đêm bán đồ phổ biến với khách du lịch",
+      "relevant_if": {
+        "categories": [
+          "walking_market"
+        ],
+        "match": "chợ đêm",
+        "open_between": [
+          19,
+          22
+        ]
+      }
+    },
+    {
+      "id": "dev_033",
+      "query": "trekking up a tower to see skyline",
+      "relevant_if": {
+        "categories": [
+          "scenic_view",
+          "heritage_night"
+        ],
+        "match": "skyline|lotte"
+      }
+    },
+    {
+      "id": "dev_034",
+      "query": "cầu nào có đèn led đẹp",
+      "relevant_if": {
+        "categories": [
+          "scenic_view"
+        ],
+        "match": "cầu nhật tân"
+      }
+    },
+    {
+      "id": "dev_035",
+      "query": "1 giờ sáng ngồi cà phê nói chuyện",
+      "relevant_if": {
+        "categories": [
+          "nightlife_cafe"
+        ],
+        "open_between": [
+          25,
+          27
+        ]
+      }
+    }
+  ],
+  "test": [
+    {
+      "id": "iq_001",
+      "query": "Mình mới xuống tàu lúc 11 rưỡi đêm, đói quá, có hàng phở nào còn bán không?",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "phở|pho ",
+        "open_between": [
+          23.5,
+          26
+        ]
+      }
+    },
+    {
+      "id": "iq_002",
+      "query": "chỗ nào bán cháo sườn lúc nửa đêm vậy",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "cháo",
+        "open_between": [
+          24,
+          26
+        ]
+      }
+    },
+    {
+      "id": "iq_003",
+      "query": "Cho hỏi quán bún chả nào ngon, tầm 6-7h tối tụi mình ghé",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "bún chả|bun cha",
+        "open_between": [
+          18,
+          19
+        ]
+      }
+    },
+    {
+      "id": "iq_004",
+      "query": "thèm chè quá, tối nay tầm 8h ăn ở đâu",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "chè |sweet soup",
+        "open_between": [
+          20,
+          22
+        ]
+      }
+    },
+    {
+      "id": "iq_005",
+      "query": "banh mi an khuya sau 23h",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "bánh mì|banh mi|sandwich|kebab",
+        "open_between": [
+          23,
+          27
+        ]
+      }
+    },
+    {
+      "id": "iq_006",
+      "query": "ăn chay buổi tối ở đâu được nhỉ",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "chay|vegan|loving hut",
+        "open_between": [
+          18,
+          21
+        ]
+      }
+    },
+    {
+      "id": "iq_007",
+      "query": "nhóm 6 người muốn ăn lẩu nướng tối thứ 7",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "lẩu|nướng|bbq|grill",
+        "open_between": [
+          18,
+          22
+        ]
+      }
+    },
+    {
+      "id": "iq_008",
+      "query": "quán Nhật ăn tối khu Ba Đình",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "japanese|izakaya",
+        "district": "Ba Đình",
+        "open_between": [
+          18,
+          22
+        ]
+      }
+    },
+    {
+      "id": "iq_009",
+      "query": "any Indian restaurant open for dinner?",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "indian",
+        "open_between": [
+          18,
+          22
+        ]
+      }
+    },
+    {
+      "id": "iq_010",
+      "query": "where can I grab a pizza around 10pm",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "pizza",
+        "open_between": [
+          22,
+          24
+        ]
+      }
+    },
+    {
+      "id": "iq_011",
+      "query": "Where do locals eat bun cha for dinner?",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "bún chả|bun cha",
+        "open_between": [
+          18,
+          20.5
+        ]
+      }
+    },
+    {
+      "id": "iq_012",
+      "query": "somewhere to try cha ca tonight please",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "chả cá|cha ca",
+        "open_between": [
+          18,
+          22
+        ]
+      }
+    },
+    {
+      "id": "iq_013",
+      "query": "kem cho con nít ăn buổi tối gần Hồ Gươm",
+      "relevant_if": {
+        "match": "kem |ice cream|ice_cream",
+        "district": "Hoàn Kiếm",
+        "open_between": [
+          18,
+          22
+        ]
+      }
+    },
+    {
+      "id": "iq_014",
+      "query": "phở cuốn ở đâu ngon",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "phở cuốn|pho cuon",
+        "open_between": [
+          18,
+          23
+        ]
+      }
+    },
+    {
+      "id": "iq_015",
+      "query": "món Hàn ăn tối với đồng nghiệp",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "korean",
+        "open_between": [
+          18,
+          22
+        ]
+      }
+    },
+    {
+      "id": "iq_016",
+      "query": "I'm craving a burger, it's 9pm",
+      "relevant_if": {
+        "match": "burger",
+        "open_between": [
+          21,
+          23
+        ]
+      }
+    },
+    {
+      "id": "iq_017",
+      "query": "ăn ốc buổi tối",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "\\bốc\\b",
+        "open_between": [
+          18,
+          23
+        ]
+      }
+    },
+    {
+      "id": "iq_018",
+      "query": "quán ăn vặt cho sinh viên gần đại học, khoảng 40-50 nghìn, tối muộn",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "match": "ăn vặt|sinh viên|student",
+        "open_between": [
+          20,
+          23
+        ],
+        "max_cost_vnd": 60000
+      }
+    },
+    {
+      "id": "iq_019",
+      "query": "có 40k thì tối nay ăn được gì",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "open_between": [
+          18,
+          22
+        ],
+        "max_cost_vnd": 40000
+      }
+    },
+    {
+      "id": "iq_020",
+      "query": "2 giờ sáng rồi mà bụng đói meo",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "open_between": [
+          26,
+          28
+        ]
+      }
+    },
+    {
+      "id": "iq_021",
+      "query": "ăn tối ở Đống Đa dưới 100 nghìn",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "district": "Đống Đa",
+        "open_between": [
+          18,
+          22
+        ],
+        "max_cost_vnd": 100000
+      }
+    },
+    {
+      "id": "iq_022",
+      "query": "dinner in Tay Ho under 100k",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "district": "Tây Hồ",
+        "open_between": [
+          18,
+          21
+        ],
+        "max_cost_vnd": 100000
+      }
+    },
+    {
+      "id": "iq_023",
+      "query": "quan an toi o Cau Giay",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "district": "Cầu Giấy",
+        "open_between": [
+          18,
+          22
+        ]
+      }
+    },
+    {
+      "id": "iq_024",
+      "query": "đưa bố mẹ đi ăn tối ở quận Hai Bà Trưng",
+      "relevant_if": {
+        "categories": [
+          "night_food"
+        ],
+        "district": "Hai Bà Trưng",
+        "open_between": [
+          18,
+          21
+        ]
+      }
+    },
+    {
+      "id": "iq_025",
+      "query": "quán cà phê nào mở thâu đêm để ngồi làm việc?",
+      "relevant_if": {
+        "categories": [
+          "nightlife_cafe"
+        ],
+        "match": "\\b(cà phê|coffee|cafe)\\b",
+        "open_between": [
+          24.5,
+          28
+        ]
+      }
+    },
+    {
+      "id": "iq_026",
+      "query": "egg coffee before bed, around 9pm",
+      "relevant_if": {
+        "categories": [
+          "nightlife_cafe"
+        ],
+        "match": "cà phê trứng|egg coffee",
+        "open_between": [
+          21,
+          22.5
+        ]
+      }
+    },
+    {
+      "id": "iq_027",
+      "query": "Muốn nghe jazz tối nay",
+      "relevant_if": {
+        "categories": [
+          "nightlife_cafe"
+        ],
+        "match": "jazz",
+        "open_between": [
+          19,
+          24
+        ]
+      }
+    },
+    {
+      "id": "iq_028",
+      "query": "quiet cocktail place, not too noisy",
+      "relevant_if": {
+        "categories": [
+          "nightlife_cafe"
+        ],
+        "match": "cocktail",
+        "open_between": [
+          18,
+          24
+        ]
+      }
+    },
+    {
+      "id": "iq_029",
+      "query": "Uống bia ở đâu đông vui, có khách Tây?",
+      "relevant_if": {
+        "categories": [
+          "nightlife_cafe"
+        ],
+        "match": "bia|beer|biergarten|pub",
+        "open_between": [
+          19,
+          24
+        ]
+      }
+    },
+    {
+      "id": "iq_030",
+      "query": "club nào quẩy tới 1-2h sáng",
+      "relevant_if": {
+        "categories": [
+          "nightlife_cafe"
+        ],
+        "match": "\\b(club|pub|bar)\\b",
+        "open_between": [
+          24,
+          26
+        ]
+      }
+    },
+    {
+      "id": "iq_031",
+      "query": "cafe đọc sách yên tĩnh buổi tối",
+      "relevant_if": {
+        "match": "sách|books",
+        "open_between": [
+          18,
+          22
+        ]
+      }
+    },
+    {
+      "id": "iq_032",
+      "query": "cà phê tối ở Đống Đa",
+      "relevant_if": {
+        "categories": [
+          "nightlife_cafe"
+        ],
+        "match": "\\b(cà phê|coffee|cafe)\\b",
+        "district": "Đống Đa",
+        "open_between": [
+          18,
+          22
+        ]
+      }
+    },
+    {
+      "id": "iq_033",
+      "query": "coffee shop near Cau Giay in the evening",
+      "relevant_if": {
+        "categories": [
+          "nightlife_cafe"
+        ],
+        "match": "\\b(cà phê|coffee|cafe)\\b",
+        "district": "Cầu Giấy",
+        "open_between": [
+          18,
+          22
+        ]
+      }
+    },
+    {
+      "id": "iq_034",
+      "query": "trà sữa buổi tối",
+      "relevant_if": {
+        "match": "bubble_tea|trà sữa|ding tea",
+        "open_between": [
+          18,
+          22
+        ]
+      }
+    },
+    {
+      "id": "iq_035",
+      "query": "quán bar khu Tây Hồ sau 11 giờ đêm",
+      "relevant_if": {
+        "categories": [
+          "nightlife_cafe"
+        ],
+        "match": "bar|cocktail|lounge",
+        "district": "Tây Hồ",
+        "open_between": [
+          23,
+          26
+        ]
+      }
+    },
+    {
+      "id": "iq_036",
+      "query": "ngồi ngắm tàu chạy qua sát quán cafe",
+      "relevant_if": {
+        "categories": [
+          "nightlife_cafe"
+        ],
+        "match": "đường tàu|train street"
+      }
+    },
+    {
+      "id": "iq_037",
+      "query": "rooftop drinks with a view",
+      "relevant_if": {
+        "match": "rooftop",
+        "open_between": [
+          18,
+          23
+        ]
+      }
+    },
+    {
+      "id": "iq_038",
+      "query": "Tối nay có tour nào tìm hiểu lịch sử nhà tù thời Pháp không?",
+      "relevant_if": {
+        "categories": [
+          "heritage_night"
+        ],
+        "match": "hỏa lò"
+      }
+    },
+    {
+      "id": "iq_039",
+      "query": "light show at the old university temple",
+      "relevant_if": {
+        "categories": [
+          "heritage_night"
+        ],
+        "match": "văn miếu"
+      }
+    },
+    {
+      "id": "iq_040",
+      "query": "đi xem hoàng cung cũ của vua vào ban đêm",
+      "relevant_if": {
+        "categories": [
+          "heritage_night"
+        ],
+        "match": "hoàng thành"
+      }
+    },
+    {
+      "id": "iq_041",
+      "query": "mấy giờ lính hạ cờ ở lăng Bác?",
+      "relevant_if": {
+        "categories": [
+          "heritage_night"
+        ],
+        "match": "hạ cờ"
+      }
+    },
+    {
+      "id": "iq_042",
+      "query": "cho bé 5 tuổi xem rối nước",
+      "relevant_if": {
+        "match": "múa rối|puppet"
+      }
+    },
+    {
+      "id": "iq_043",
+      "query": "nghe hát chèo hoặc tuồng ở đâu",
+      "relevant_if": {
+        "categories": [
+          "culture_art"
+        ],
+        "match": "chèo|tuồng"
+      }
+    },
+    {
+      "id": "iq_044",
+      "query": "where can I listen to ca tru",
+      "relevant_if": {
+        "match": "ca trù|ca tru"
+      }
+    },
+    {
+      "id": "iq_045",
+      "query": "opera or classical concert tonight",
+      "relevant_if": {
+        "categories": [
+          "culture_art"
+        ],
+        "match": "opera|hòa nhạc",
+        "open_between": [
+          19,
+          22
+        ]
+      }
+    },
+    {
+      "id": "iq_046",
+      "query": "xem phim tối nay ở Cầu Giấy",
+      "relevant_if": {
+        "categories": [
+          "culture_art"
+        ],
+        "match": "cinema",
+        "district": "Cầu Giấy",
+        "open_between": [
+          18,
+          21
+        ]
+      }
+    },
+    {
+      "id": "iq_047",
+      "query": "đi xem triển lãm tranh lúc 7h tối",
+      "relevant_if": {
+        "categories": [
+          "culture_art",
+          "heritage_night"
+        ],
+        "match": "gallery|triển lãm|phòng tranh|trưng bày",
+        "open_between": [
+          19,
+          21
+        ]
+      }
+    },
+    {
+      "id": "iq_048",
+      "query": "bảo tàng nào còn mở buổi tối?",
+      "relevant_if": {
+        "match": "bảo tàng",
+        "open_between": [
+          18.5,
+          21
+        ]
+      }
+    },
+    {
+      "id": "iq_049",
+      "query": "chiều nay 2h rảnh, muốn ghé một bảo tàng",
+      "relevant_if": {
+        "match": "bảo tàng",
+        "open_between": [
+          14,
+          17
+        ]
+      }
+    },
+    {
+      "id": "iq_050",
+      "query": "ngôi chùa đẹp ven hồ để ngắm mặt trời lặn",
+      "relevant_if": {
+        "match": "chùa",
+        "district": "Tây Hồ"
+      }
+    },
+    {
+      "id": "iq_051",
+      "query": "mua quà lưu niệm về cho mẹ, đi buổi tối",
+      "relevant_if": {
+        "categories": [
+          "walking_market"
+        ],
+        "match": "chợ đêm|lưu niệm|night market",
+        "open_between": [
+          18,
+          22
+        ]
+      }
+    },
+    {
+      "id": "iq_052",
+      "query": "chợ hoa bán khuya chỗ nào",
+      "relevant_if": {
+        "categories": [
+          "walking_market"
+        ],
+        "match": "chợ hoa|flower",
+        "open_between": [
+          23,
+          26
+        ]
+      }
+    },
+    {
+      "id": "iq_053",
+      "query": "weekend walking street with live street music",
+      "relevant_if": {
+        "categories": [
+          "walking_market"
+        ],
+        "match": "phố đi bộ",
+        "open_between": [
+          18,
+          23
+        ]
+      }
+    },
+    {
+      "id": "iq_054",
+      "query": "Chụp ảnh đèn lồng ở phố nào đẹp?",
+      "relevant_if": {
+        "match": "đèn lồng|lantern"
+      }
+    },
+    {
+      "id": "iq_055",
+      "query": "một chỗ hóng gió trên cầu buổi tối, không tốn tiền",
+      "relevant_if": {
+        "categories": [
+          "scenic_view"
+        ],
+        "match": "cầu ",
+        "open_between": [
+          19,
+          23
+        ],
+        "max_cost_vnd": 35000
+      }
+    },
+    {
+      "id": "iq_056",
+      "query": "ngắm thành phố từ trên cao vào buổi tối",
+      "relevant_if": {
+        "match": "lotte observation|skywalk|rooftop",
+        "open_between": [
+          18,
+          23
+        ]
+      }
+    },
+    {
+      "id": "iq_057",
+      "query": "see the city at night from an open-top bus",
+      "relevant_if": {
+        "categories": [
+          "scenic_view"
+        ],
+        "match": "xe buýt"
+      }
+    },
+    {
+      "id": "iq_058",
+      "query": "đi đạp vịt",
+      "relevant_if": {
+        "categories": [
+          "scenic_view"
+        ],
+        "match": "đạp vịt"
+      }
+    },
+    {
+      "id": "iq_059",
+      "query": "free things to see after dinner around the old quarter",
+      "relevant_if": {
+        "district": "Hoàn Kiếm",
+        "open_between": [
+          20,
+          23
+        ],
+        "max_cost_vnd": 0
+      }
+    },
+    {
+      "id": "iq_060",
+      "query": "trời đang mưa to, tối nay cả nhà xem gì trong nhà được",
+      "relevant_if": {
+        "categories": [
+          "culture_art"
+        ],
+        "open_between": [
+          18,
+          21.5
+        ],
+        "indoor": true
+      }
+    }
+  ]
+}

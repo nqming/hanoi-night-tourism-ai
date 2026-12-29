@@ -16,6 +16,15 @@ jobs:
   lint-and-test:
     name: Lint, Unit Tests & Contrastive Model Check
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -37,6 +46,8 @@ jobs:
         run: ruff check data ml backend tests --select E,F --ignore E501,E402
 
       - name: Run Unit & FastAPI Integration Tests
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/postgres
         run: pytest -v tests/test_suite.py
 
       - name: Verify Contrastive Learning Model Benchmarks
@@ -47,6 +58,10 @@ jobs:
           cl = m['benchmark_comparison']['two_tower_contrastive_learning']
           print('Contrastive NDCG@10:', cl['ndcg_at_10'], '| Cold-Start Hit@10:', cl['cold_start_hit_at_10'])
           assert cl['ndcg_at_10'] > 0.65, 'Model NDCG@10 below quality gate!'
+          r = m['independent_benchmark']['results']
+          ours, keywords = r['full_assistant']['hit_at_4'], r['tfidf_content_baseline']['hit_at_4']
+          print('Independent questions Hit@4:', ours, '| keywords only:', keywords)
+          assert ours >= 0.8 and ours > keywords, 'Assistant below quality gate on independent questions!'
           "
 
   docker-build-and-smoke-test:

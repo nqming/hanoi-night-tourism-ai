@@ -2,6 +2,8 @@ fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
 pydantic>=2.7.0
 numpy>=1.26.0
-scikit-learn>=1.5.0
+scikit-learn==1.9.1  # must match the version that pickled ml/checkpoints/feature_extractor.pkl
 requests>=2.31.0
 torch>=2.4.0
+anthropic>=2.25.0,<3  # only used when a Claude credential is set
+psycopg[binary]>=3.2.0  # only used when DATABASE_URL is set

@@ -2,7 +2,7 @@
 
 Sources:
 1. OpenStreetMap Overpass API: real GPS coordinates, venues, opening hours, categories
-   across Hanoi's central tourism & night-economy districts.
+   across Hanoi's central tourism & night-economy areas.
 2. Wikipedia REST API (VI & EN): authoritative cultural & historical summaries
    for flagship Hanoi landmarks.
 3. Curated Hanoi Night Economy enrichment: verified pricing (VND), night tour hours,
@@ -19,9 +19,12 @@ import datetime as dt
 import json
 import math
 import re
+import shutil
 import sys
 import time
+import unicodedata
 import urllib.parse
+import zlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -32,6 +35,7 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from data.curated_hanoi_night import CURATED_HANOI_POIS
+from data.wards import address_in_ward, familiar_area, find_ward, place_fields
 
 OUTPUT_DIR = ROOT_DIR / "data" / "processed"
 JSON_PATH = OUTPUT_DIR / "hanoi_pois.json"
@@ -48,16 +52,6 @@ OVERPASS_ENDPOINTS = [
 
 # Central Hanoi bounding box covering Hoan Kiem, Ba Dinh, Tay Ho, Dong Da, Hai Ba Trung, Cau Giay
 HANOI_BBOX = (20.990, 105.780, 21.085, 105.875)
-
-# Approximate centroids for district inference when OSM addr:district is missing
-DISTRICT_CENTERS: List[Tuple[str, float, float]] = [
-    ("Hoàn Kiếm", 21.0295, 105.8520),
-    ("Ba Đình", 21.0355, 105.8260),
-    ("Tây Hồ", 21.0640, 105.8230),
-    ("Đống Đa", 21.0155, 105.8270),
-    ("Hai Bà Trưng", 21.0090, 105.8560),
-    ("Cầu Giấy", 21.0365, 105.7950),
-]
 
 CATEGORY_DEFAULTS: Dict[str, Dict[str, Any]] = {
     "heritage_night": {"open": 8.0, "close": 21.5, "cost": 100000, "duration": 65, "indoor": False},
@@ -83,30 +77,25 @@ def normalize_name(name: str) -> str:
     return re.sub(r"[^a-z0-9\u00c0-\u1ef9]+", " ", name.lower()).strip()
 
 
-def infer_district(lat: float, lon: float, tags: Dict[str, str]) -> str:
-    raw = " ".join(
-        str(tags.get(k, ""))
-        for k in ("addr:district", "addr:suburb", "addr:city_district", "addr:full")
-    ).lower()
-    mapping = {
-        "hoàn kiếm": "Hoàn Kiếm",
-        "hoan kiem": "Hoàn Kiếm",
-        "ba đình": "Ba Đình",
-        "ba dinh": "Ba Đình",
-        "tây hồ": "Tây Hồ",
-        "tay ho": "Tây Hồ",
-        "đống đa": "Đống Đa",
-        "dong da": "Đống Đa",
-        "hai bà trưng": "Hai Bà Trưng",
-        "hai ba trung": "Hai Bà Trưng",
-        "cầu giấy": "Cầu Giấy",
-        "cau giay": "Cầu Giấy",
-    }
-    for key, val in mapping.items():
-        if key in raw:
-            return val
-    nearest = min(DISTRICT_CENTERS, key=lambda d: haversine_km(lat, lon, d[1], d[2]))
-    return nearest[0]
+_DAYS = ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
+_DAY = "(?:" + "|".join(_DAYS) + ")"
+_SHIFT_PATTERN = r"\d{1,2}:\d{2}\s*[-–]\s*\d{1,2}:\d{2}"
+_SHIFT = re.compile(r"(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})")
+_HOURS_RULE = re.compile(
+    rf"((?:{_DAY}(?:\s*[-–,]\s*{_DAY})*)?)\s*({_SHIFT_PATTERN}(?:\s*,\s*{_SHIFT_PATTERN})*)"
+)
+
+
+def _count_days(spec: str) -> int:
+    """Number of weekdays covered by an OSM day list such as 'Mo-Th,Su' (empty means daily)."""
+    if not spec:
+        return 7
+    total = 0
+    for part in spec.split(","):
+        names = re.findall(_DAY, part)
+        first, last = _DAYS.index(names[0]), _DAYS.index(names[-1])
+        total += (last - first) % 7 + 1
+    return total
 
 
 def parse_opening_hours(raw_oh: Optional[str], default_open: float, default_close: float) -> Tuple[float, float]:
@@ -116,17 +105,32 @@ def parse_opening_hours(raw_oh: Optional[str], default_open: float, default_clos
     cleaned = raw_oh.strip()
     if "24/7" in cleaned:
         return 0.0, 24.0
-    match = re.search(r"(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})", cleaned)
-    if not match:
+    # Each rule is an optional day list followed by one or more shifts,
+    # e.g. "Mo-Fr 11:00-14:00,17:30-22:00; Sa 17:30-23:00"
+    best_days, best_shifts = 0, []
+    for days, shifts in _HOURS_RULE.findall(cleaned):
+        n_days = _count_days(days)
+        if n_days > best_days:
+            best_days, best_shifts = n_days, _SHIFT.findall(shifts)
+    if not best_shifts:
         return default_open, default_close
-    h1, m1, h2, m2 = map(int, match.groups())
-    open_h = round(h1 + m1 / 60.0, 2)
-    close_h = round(h2 + m2 / 60.0, 2)
-    if close_h <= open_h:
-        close_h += 24.0  # Overnight wrap-around (e.g., 18:00-02:00 -> 18.0 to 26.0)
-    if close_h > 30.0:
-        close_h = 26.0
-    return open_h, close_h
+
+    def to_window(shift: Tuple[str, ...]) -> Tuple[float, float]:
+        h1, m1, h2, m2 = map(int, shift)
+        open_h = round(h1 + m1 / 60.0, 2)
+        close_h = round(h2 + m2 / 60.0, 2)
+        if close_h <= open_h:
+            close_h += 24.0  # Overnight wrap-around (e.g., 18:00-02:00 -> 18.0 to 26.0)
+        if close_h > 30.0:
+            close_h = 26.0
+        return open_h, close_h
+
+    # A POI stores a single window: for split shifts keep the evening one, which is what a
+    # night-tourism planner needs, otherwise the longest.
+    return max(
+        map(to_window, best_shifts),
+        key=lambda w: (max(0.0, w[1] - max(w[0], 18.0)), w[1] - w[0]),
+    )
 
 
 def map_osm_category(tags: Dict[str, str], name: str) -> Optional[str]:
@@ -253,11 +257,80 @@ def query_overpass_hanoi() -> List[Dict[str, Any]]:
     return []
 
 
+_CUISINE_VI = {
+    "vietnamese": "món Việt", "hanoian": "món Hà Nội", "regional": "món địa phương", "local": "món địa phương",
+    "coffee_shop": "cà phê", "coffee": "cà phê", "cafe": "cà phê", "tea": "trà", "tea_shop": "trà",
+    "bubble_tea": "trà sữa", "smoothies": "sinh tố", "sandwich": "bánh mì kẹp", "breakfast": "đồ ăn sáng",
+    "burger": "burger", "american": "món Mỹ", "asian": "món Á", "chicken": "gà", "fried_chicken": "gà rán",
+    "diner": "món ăn nhanh", "fast_food": "món ăn nhanh", "grill": "đồ nướng", "barbecue": "đồ nướng",
+    "korean": "món Hàn", "japanese": "món Nhật", "sushi": "sushi", "indian": "món Ấn", "german": "món Đức",
+    "lao": "món Lào", "international": "món quốc tế", "pizza": "pizza", "italian_pizza": "pizza Ý",
+    "ice_cream": "kem", "cake": "bánh ngọt", "dessert": "món tráng miệng", "deli": "đồ nguội", "seafood": "hải sản",
+    "fish": "cá", "noodle": "mì, bún, phở", "noodles": "mì, bún, phở", "buffet": "buffet", "hotpot": "lẩu",
+    "salad": "salad", "meat": "món thịt", "pork": "món thịt lợn", "fine_dining": "món ăn cao cấp",
+    "fish_and_chips": "cá và khoai tây chiên", "hot_dog": "hot dog", "hotdog": "hot dog", "bagel": "bagel",
+    "kebab": "kebab", "steak_house": "bít tết", "soup": "súp", "sausage": "xúc xích", "yauot": "sữa chua",
+}
+
+
+def tidy_osm_poi(poi: Dict[str, Any]) -> Dict[str, Any]:
+    """Correct the estimates that are plainly wrong for some kinds of OSM places.
+
+    Only touches values OSM does not provide. Applying it twice changes nothing, so it also works on
+    records that are already stored.
+    """
+    p = dict(poi)
+    kinds = set(p["tags"])
+    name = p["name"].lower()
+    vi, en = p["description_vi"], p["description_en"]
+
+    if not p.get("osm_opening_hours"):
+        monument = kinds & {"artwork", "memorial", "monument"}
+        if p["category"] in ("heritage_night", "scenic_view") and (monument or "attraction" in kinds):
+            # Statues, plaques and zoo enclosures: worth finding on the map, not worth planning a night around
+            p["suggest"] = False
+            p["duration_min"] = 20
+            if monument:
+                p["avg_cost_vnd"] = 0
+            elif p["category"] == "heritage_night":
+                p["avg_cost_vnd"] = 30_000
+        elif "marketplace" in kinds and "hoa" in name.split():
+            p["open_hour"], p["close_hour"] = 22.5, 29.0  # wholesale flower markets trade overnight
+        elif "marketplace" in kinds and "đêm" not in name:
+            p["open_hour"], p["close_hour"], p["is_night_economy"] = 6.0, 18.0, False
+            p["tags"] = [t for t in p["tags"] if t not in ("kinh tế đêm", "night economy")]
+            vi = vi.replace("không gian chợ đêm, mua sắm và dạo phố", "chợ dân sinh")
+            en = en.replace("lively market and pedestrian shopping area", "local daytime market")
+        elif "cinema" in kinds:
+            p["close_hour"] = 23.5
+
+    if "cinema" in kinds:
+        vi = vi.replace("không gian văn hóa, triển lãm và nghệ thuật biểu diễn", "rạp chiếu phim")
+        en = en.replace("cultural arts center, gallery, or performance venue", "cinema")
+    closing = f"{int(p['close_hour'] % 24):02d}:{int(p['close_hour'] % 1 * 60):02d}"
+    if p["is_night_economy"]:
+        vi = re.sub(r"hoạt động đến \d\d:\d\d", f"hoạt động đến {closing}", vi)
+        en = re.sub(r"open into the evening until \d\d:\d\d", f"open into the evening until {closing}", en)
+    else:
+        vi = re.sub(r"hoạt động đến \d\d:\d\d", "thích hợp tham quan khung giờ ban ngày", vi)
+        en = re.sub(r"open into the evening until \d\d:\d\d", "ideal for a daytime visit", en)
+
+    def cuisine_vi(match: re.Match[str]) -> str:
+        dishes = [_CUISINE_VI.get(c, c.replace("_", " ")) for c in match[1].split(", ")]
+        return f", chuyên {', '.join(dict.fromkeys(dishes))} tại"
+
+    vi = re.sub(r" chuyên phục vụ món (.+?) tại(?= phường| xã)", cuisine_vi, vi)
+    en = re.sub(r"(?<= specializing in )(.+?)(?= in )", lambda m: m[1].replace("_", " "), en)
+    p["description_vi"], p["description_en"] = vi, en.replace(" is a evening", " is an evening")
+    return p
+
+
 def estimate_osm_poi_fields(
     elem: Dict[str, Any], idx: int
 ) -> Optional[Dict[str, Any]]:
     tags = elem.get("tags", {})
-    name = (tags.get("name") or tags.get("name:vi") or "").strip()
+    # OSM mixes composed and decomposed accents; keep one form so text comparison works
+    name = unicodedata.normalize("NFC", tags.get("name") or tags.get("name:vi") or "").strip()
     if not name or len(name) < 3:
         return None
 
@@ -276,10 +349,16 @@ def estimate_osm_poi_fields(
     defaults = CATEGORY_DEFAULTS[category]
     open_h, close_h = parse_opening_hours(tags.get("opening_hours"), defaults["open"], defaults["close"])
 
-    # Deterministic slight variation for realistic cost/rating when OSM omits them
-    seed_val = abs(hash(f"{name}_{lat:.4f}")) % 100
+    # Deterministic slight variation for the estimated cost, which OSM does not provide
+    # (crc32, because built-in hash() of a string changes on every Python run)
+    seed_val = zlib.crc32(f"{name}_{lat:.4f}".encode("utf-8")) % 100
     cuisine = tags.get("cuisine", "")
-    district = infer_district(lat, lon, tags)
+    found = find_ward(lat, lon)
+    if not found:
+        return None
+    ward = found["name"]
+    ward_vi = ward[0].lower() + ward[1:]
+    district = familiar_area(ward, lon)
     is_night = close_h >= 20.5 or open_h >= 17.0
 
     # Refine category for daytime museums vs night attractions
@@ -312,16 +391,10 @@ def estimate_osm_poi_fields(
                 open_h, close_h = 7.5, (25.0 if seed_val % 5 == 0 else 22.5)
                 is_night = True
 
-    rating = round(4.1 + (seed_val % 8) * 0.1, 1)
-    review_count = 120 + (seed_val * 37)
 
     street = tags.get("addr:street", "")
     housenumber = tags.get("addr:housenumber", "")
-    address = (
-        f"{housenumber} {street}, {district}, Hà Nội".strip(" ,")
-        if street
-        else f"Khu vực {district}, Hà Nội"
-    )
+    address = address_in_ward(f"{housenumber} {street}" if street else "", ward)
     name_en = (tags.get("name:en") or name).strip()
 
     # Build rich bilingual descriptions from OSM tags
@@ -358,10 +431,10 @@ def estimate_osm_poi_fields(
     )
 
     desc_vi = (
-        f"{name} là {cat_vi_map[category]}{cuisine_note_vi} tại quận {district}, Hà Nội,{night_note_vi}."
+        f"{name} là {cat_vi_map[category]}{cuisine_note_vi} tại {ward_vi}, Hà Nội,{night_note_vi}."
     )
     desc_en = (
-        f"{name_en} is a {cat_en_map[category]}{cuisine_note_en} in {district} District, Hanoi,{night_note_en}."
+        f"{name_en} is a {cat_en_map[category]}{cuisine_note_en} in {found['name_en']}, Hanoi,{night_note_en}."
     )
 
     tag_list = [category, district.lower()]
@@ -373,11 +446,12 @@ def estimate_osm_poi_fields(
         if tags.get(k):
             tag_list.append(tags[k].lower())
 
-    return {
+    return tidy_osm_poi({
         "id": f"osm_{elem.get('type', 'n')[0]}_{elem.get('id', idx)}",
         "name": name,
         "name_en": name_en,
         "category": category,
+        "ward": ward,
         "district": district,
         "address": address,
         "lat": round(lat, 6),
@@ -387,15 +461,15 @@ def estimate_osm_poi_fields(
         "is_night_economy": is_night,
         "avg_cost_vnd": int(base_cost),
         "duration_min": int(defaults["duration"]),
-        "rating": rating,
-        "review_count": int(review_count),
+        "rating": None,  # OSM has no reviews; never invent them
+        "review_count": None,
         "indoor": bool(defaults["indoor"]),
         "tags": list(dict.fromkeys(tag_list)),
         "description_vi": desc_vi,
         "description_en": desc_en,
         "osm_opening_hours": tags.get("opening_hours", ""),
         "source": "osm",
-    }
+    })
 
 
 def merge_and_balance_pois(
@@ -449,16 +523,30 @@ def merge_and_balance_pois(
     return final_pois
 
 
+def load_admin_pois() -> List[Dict[str, Any]]:
+    """POIs added through the web admin; a re-crawl must never drop them."""
+    if not JSON_PATH.exists():
+        return []
+    with JSON_PATH.open("r", encoding="utf-8") as f:
+        return [p for p in json.load(f) if p.get("source") == "admin_created"]
+
+
 def save_outputs(pois: List[Dict[str, Any]], wiki_enriched: int, raw_osm_count: int) -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    with JSON_PATH.open("w", encoding="utf-8") as f:
+    pois = [{**p, **place_fields(p)} for p in load_admin_pois() + pois]
+    if JSON_PATH.exists():
+        shutil.copy2(JSON_PATH, JSON_PATH.with_suffix(".json.bak"))
+    tmp_path = JSON_PATH.with_suffix(".json.tmp")
+    with tmp_path.open("w", encoding="utf-8") as f:
         json.dump(pois, f, ensure_ascii=False, indent=2)
+    tmp_path.replace(JSON_PATH)
 
     csv_fields = [
         "id",
         "name",
         "name_en",
         "category",
+        "ward",
         "district",
         "address",
         "lat",
@@ -474,6 +562,7 @@ def save_outputs(pois: List[Dict[str, Any]], wiki_enriched: int, raw_osm_count: 
         "tags",
         "description_vi",
         "description_en",
+        "suggest",
         "source",
     ]
     with CSV_PATH.open("w", encoding="utf-8-sig", newline="") as f:
@@ -481,15 +570,18 @@ def save_outputs(pois: List[Dict[str, Any]], wiki_enriched: int, raw_osm_count: 
         writer.writeheader()
         for p in pois:
             row = {k: p.get(k, "") for k in csv_fields}
+            row["suggest"] = p.get("suggest", True)
             row["tags"] = "|".join(p.get("tags", []))
             writer.writerow(row)
 
     by_category: Dict[str, int] = {}
     by_district: Dict[str, int] = {}
+    by_ward: Dict[str, int] = {}
     night_count = 0
     for p in pois:
         by_category[p["category"]] = by_category.get(p["category"], 0) + 1
         by_district[p["district"]] = by_district.get(p["district"], 0) + 1
+        by_ward[p["ward"]] = by_ward.get(p["ward"], 0) + 1
         if p.get("is_night_economy"):
             night_count += 1
 
@@ -498,11 +590,13 @@ def save_outputs(pois: List[Dict[str, Any]], wiki_enriched: int, raw_osm_count: 
         "total_pois": len(pois),
         "curated_flagship_pois": len(CURATED_HANOI_POIS),
         "raw_osm_elements_fetched": raw_osm_count,
-        "osm_pois_added": len(pois) - len(CURATED_HANOI_POIS),
+        "osm_pois_added": sum(1 for p in pois if p.get("source") == "osm"),
+        "admin_pois_kept": sum(1 for p in pois if p.get("source") == "admin_created"),
         "wikipedia_enriched_pois": wiki_enriched,
         "night_economy_pois": night_count,
         "daytime_only_pois": len(pois) - night_count,
         "by_category": by_category,
+        "by_ward": by_ward,
         "by_district": by_district,
     }
     with REPORT_PATH.open("w", encoding="utf-8") as f:
@@ -527,6 +621,11 @@ def run_crawl(skip_network: bool = False) -> List[Dict[str, Any]]:
 
     print("[Crawler] Step 2/3: Crawling live Hanoi POIs from OpenStreetMap Overpass API...")
     osm_elements = query_overpass_hanoi()
+    if not osm_elements:
+        raise RuntimeError(
+            "Overpass API returned no data from any endpoint; keeping the existing dataset untouched. "
+            "Try again later."
+        )
 
     print("[Crawler] Step 3/3: Deduplicating, normalizing, and saving dataset...")
     pois = merge_and_balance_pois(curated_enriched, osm_elements)
@@ -535,4 +634,7 @@ def run_crawl(skip_network: bool = False) -> List[Dict[str, Any]]:
 
 
 if __name__ == "__main__":
-    run_crawl()
+    try:
+        run_crawl()
+    except RuntimeError as exc:
+        sys.exit(f"[Crawler] ERROR: {exc}")

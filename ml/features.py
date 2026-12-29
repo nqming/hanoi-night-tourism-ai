@@ -161,7 +161,6 @@ class FeatureExtractor:
         log_cost = math.log1p(cost) / math.log1p(1_000_000.0)
         is_free = 1.0 if cost == 0 else 0.0
         duration = min(float(poi.get("duration_min", 60)), 180.0) / 180.0
-        rating = (float(poi.get("rating", 4.5)) - 3.5) / 1.5
         indoor = 1.0 if poi.get("indoor", False) else 0.0
         lat_norm = (float(poi.get("lat", HANOI_LAT_CENTER)) - HANOI_LAT_CENTER) * 20.0
         lon_norm = (float(poi.get("lon", HANOI_LON_CENTER)) - HANOI_LON_CENTER) * 20.0
@@ -181,7 +180,6 @@ class FeatureExtractor:
                 log_cost,
                 is_free,
                 duration,
-                rating,
                 indoor,
                 lat_norm,
                 lon_norm,
@@ -242,8 +240,8 @@ class FeatureExtractor:
 
     @property
     def poi_dim(self) -> int:
-        # 7 cat + 6 dist + 4 cyclic + 13 scalar = 30 structured dims
-        return self.actual_text_dim + 30
+        # 7 cat + 6 dist + 4 cyclic + 12 scalar = 29 structured dims
+        return self.actual_text_dim + 29
 
     @property
     def context_dim(self) -> int:

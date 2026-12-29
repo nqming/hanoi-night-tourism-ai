@@ -2,29 +2,20 @@
 
 const CAT_META = {
   heritage_night: { label: "Di sản đêm", color: "#fbbf24", icon: "fa-landmark" },
-  night_food: { label: "Ẩm thực đêm", color: "#fb7185", icon: "fa-utensils" },
-  walking_market: { label: "Phố đi bộ / Chợ đêm", color: "#34d399", icon: "fa-store" },
-  nightlife_cafe: { label: "Cafe / Bar / Jazz", color: "#a78bfa", icon: "fa-martini-glass-citrus" },
-  culture_art: { label: "Văn hóa / Nghệ thuật", color: "#22d3ee", icon: "fa-masks-theater" },
-  scenic_view: { label: "Ngắm cảnh đêm", color: "#38bdf8", icon: "fa-binoculars" },
+  night_food: { label: "Ăn uống", color: "#fb7185", icon: "fa-utensils" },
+  walking_market: { label: "Phố đi bộ, chợ", color: "#34d399", icon: "fa-store" },
+  nightlife_cafe: { label: "Cafe, bar, nhạc sống", color: "#a78bfa", icon: "fa-martini-glass-citrus" },
+  culture_art: { label: "Văn hóa, nghệ thuật", color: "#22d3ee", icon: "fa-masks-theater" },
+  scenic_view: { label: "Ngắm cảnh", color: "#38bdf8", icon: "fa-binoculars" },
   daytime_heritage: { label: "Di tích ban ngày", color: "#94a3b8", icon: "fa-building-columns" },
 };
 
-/* Distinct vibrant colors for each travel leg (S->1, 1->2, 2->3, 3->4, 4->5, 5->6) */
-const LEG_PALETTE = [
-  { hex: "#f59e0b", name: "Vàng Hổ phách" },
-  { hex: "#06b6d4", name: "Xanh Ngọc Cyan" },
-  { hex: "#ec4899", name: "Hồng Neon" },
-  { hex: "#10b981", name: "Xanh Lục bảo" },
-  { hex: "#a855f7", name: "Tím Violet" },
-  { hex: "#f97316", name: "Cam San hô" },
-  { hex: "#eab308", name: "Vàng Chanh" },
-  { hex: "#3b82f6", name: "Xanh Lam" },
-];
+/* One colour per leg of the route */
+const LEG_PALETTE = ["#f59e0b", "#06b6d4", "#ec4899", "#10b981", "#a855f7", "#f97316", "#eab308", "#3b82f6"].map((hex) => ({ hex }));
 
 const PRESETS = {
   heritage_food: {
-    query: "khám phá tour đêm di tích lịch sử, thưởng thức ẩm thực phố cổ và dạo không gian đi bộ Hà Nội",
+    query: "khám phá tour đêm di tích lịch sử, thưởng thức ẩm thực phố cổ và dạo phố đi bộ Hà Nội",
     start: "17.5",
     end: "23.5",
     budget: 550000,
@@ -33,7 +24,7 @@ const PRESETS = {
     weather: "clear",
     companion: "friends",
     district: "all",
-    cats: ["heritage_night", "night_food", "walking_market"],
+    cats: [],
     nightOnly: false,
   },
   sleepless: {
@@ -46,11 +37,11 @@ const PRESETS = {
     weather: "clear",
     companion: "friends",
     district: "all",
-    cats: ["night_food", "nightlife_cafe", "walking_market"],
+    cats: [],
     nightOnly: true,
   },
   romantic: {
-    query: "hẹn hò lãng mạn ngắm toàn cảnh Hồ Tây rooftop bar nghe nhạc jazz Nhà hát Lớn và cocktail yên tĩnh",
+    query: "hẹn hò lãng mạn ngắm cảnh Hồ Tây rooftop bar nghe nhạc jazz Nhà hát Lớn và cocktail yên tĩnh",
     start: "17.5",
     end: "23.5",
     budget: 900000,
@@ -59,7 +50,7 @@ const PRESETS = {
     weather: "cool",
     companion: "couple",
     district: "all",
-    cats: ["scenic_view", "nightlife_cafe", "culture_art"],
+    cats: [],
     nightOnly: true,
   },
   rainy: {
@@ -72,7 +63,7 @@ const PRESETS = {
     weather: "rainy",
     companion: "couple",
     district: "Hoàn Kiếm",
-    cats: ["culture_art", "night_food", "nightlife_cafe", "heritage_night"],
+    cats: [],
     nightOnly: true,
   },
   budget: {
@@ -85,7 +76,7 @@ const PRESETS = {
     weather: "clear",
     companion: "friends",
     district: "Hoàn Kiếm",
-    cats: ["night_food"],
+    cats: [],
     nightOnly: true,
   },
 };
@@ -95,6 +86,9 @@ const state = {
   lastOptimize: null,
   showBaselineRoute: false,
   darkTiles: true,
+  laneLines: [], // legs on the map, see placeLaneLines()
+  lastTransport: "motorbike", // of the itinerary on screen
+  startLabel: "", // address text that the current start coordinates belong to
   pickingMapStart: false,
   map: null,
   startMarker: null,
@@ -104,8 +98,16 @@ const state = {
   baselineLayer: null,
   charts: {},
   analyticsLoaded: false,
-  recognition: null,
+  optimizeRunId: 0,
+  poiRequestId: 0,
+  renderRunId: 0,
   isRecording: false,
+  poiMarkers: {}, // poi id -> map marker
+  shownPois: [], // result of the last search in the places tab
+  shownPoiCount: 0,
+  chatHistory: [], // sent with every question so that "còn chỗ nào rẻ hơn?" is understood
+  chatRunId: 0,
+  plannedPayload: "", // inputs behind the itinerary on screen
 };
 
 function fmtVnd(amount) {
@@ -114,18 +116,145 @@ function fmtVnd(amount) {
 }
 
 function fmtHour(h) {
-  const next = h >= 24;
-  const mod = h % 24;
-  const hh = Math.floor(mod);
-  const mm = Math.round((mod - hh) * 60);
-  return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}${next ? " (+1)" : ""}`;
+  const total = Math.round(h * 60); // round first so 23.999 becomes 00:00, not 23:60
+  const hh = Math.floor(total / 60) % 24;
+  return `${String(hh).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}${total >= 24 * 60 ? " (+1)" : ""}`;
+}
+
+/* "~" marks values that OpenStreetMap does not provide and that were estimated */
+function fmtCost(p) {
+  return `${p.source === "osm" && p.avg_cost_vnd ? "~" : ""}${fmtVnd(p.avg_cost_vnd)}`;
+}
+
+function fmtOpen(p) {
+  if (p.close_hour - p.open_hour >= 24) return "Mở cả ngày đêm";
+  const clock = (h) => fmtHour(h).replace(" (+1)", "");
+  return `${p.source === "osm" && !p.osm_opening_hours ? "~" : ""}${clock(p.open_hour)}–${clock(p.close_hour)}`;
+}
+
+function categoryOf(p) {
+  return CAT_META[p.category] || { label: p.category, color: "#94a3b8" };
+}
+
+/* "00:30 (+1)" -> "00:30": on an evening plan the next day is obvious */
+function shortTime(text) {
+  return text.replace(" (+1)", "");
+}
+
+const TRAVEL_MODES = { walk: "walking", motorbike: "two-wheeler", car: "driving" };
+
+/* Google Maps directions through [lat, lon] points; without an origin it starts where the user is */
+function directionsUrl(points, mode = "motorbike", origin = null) {
+  const text = ([lat, lon]) => `${lat},${lon}`;
+  const params = new URLSearchParams({ api: "1", destination: text(points[points.length - 1]), travelmode: TRAVEL_MODES[mode] });
+  if (origin) params.set("origin", text(origin));
+  if (points.length > 1) params.set("waypoints", points.slice(0, -1).map(text).join("|"));
+  return `https://www.google.com/maps/dir/?${params}`;
+}
+
+let toastTimer;
+function showToast(message, isError = false) {
+  const el = document.getElementById("toast");
+  el.textContent = message;
+  el.classList.toggle("error", isError);
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), isError ? 7000 : 3500);
+}
+
+function openModal(id) {
+  const modal = document.getElementById(id);
+  modal.classList.remove("hidden");
+  modal.querySelector("input:not([type=hidden])")?.focus();
+}
+
+function closeModal(modal) {
+  if (modal.classList.contains("hidden")) return;
+  modal.classList.add("hidden");
+  modal.dispatchEvent(new Event("modal-closed"));
 }
 
 function escapeHtml(str) {
   return String(str || "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/* Parsed JSON of a successful response, or an Error with a readable message */
+async function readJson(resp) {
+  const body = await resp.json().catch(() => null);
+  if (resp.ok && body !== null) return body;
+  const detail = body && body.detail;
+  if (typeof detail === "string") throw new Error(detail);
+  if (Array.isArray(detail)) {
+    throw new Error(
+      detail.map((d) => `${(d.loc || []).filter((x) => x !== "body").join(".")}: ${d.msg}`).join("; ")
+    );
+  }
+  throw new Error(`Máy chủ gặp sự cố (HTTP ${resp.status}), vui lòng thử lại.`);
+}
+
+function describeError(err) {
+  return err instanceof TypeError ? "Không kết nối được tới máy chủ." : err.message;
+}
+
+function debounce(fn, ms) {
+  let timer;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), ms);
+  };
+}
+
+/* Ask for the admin key in a dialog; null when cancelled */
+function askAdminKey(errorText = "") {
+  const modal = document.getElementById("modal-admin-key");
+  const form = document.getElementById("form-admin-key");
+  const input = document.getElementById("admin-key-input");
+  const error = document.getElementById("admin-key-error");
+  const showError = (text) => {
+    error.textContent = text;
+    error.classList.toggle("hidden", !text);
+  };
+  input.value = "";
+  showError(errorText);
+  openModal("modal-admin-key");
+  return new Promise((resolve) => {
+    const finish = (key) => {
+      form.removeEventListener("submit", onSubmit);
+      modal.removeEventListener("modal-closed", onClosed);
+      closeModal(modal);
+      resolve(key);
+    };
+    const onClosed = () => finish(null);
+    const onSubmit = (e) => {
+      e.preventDefault();
+      const key = input.value.trim();
+      // fetch() throws on non-ASCII header values
+      if (!/^[\x21-\x7e]+$/.test(key)) showError("Khóa chỉ gồm ký tự không dấu và không có khoảng trắng.");
+      else finish(key);
+    };
+    form.addEventListener("submit", onSubmit);
+    modal.addEventListener("modal-closed", onClosed);
+  });
+}
+
+/* Write requests need the server's ADMIN_API_KEY; it is kept for this browser tab only. */
+async function adminFetch(url, options = {}) {
+  let key = sessionStorage.getItem("adminKey") || (await askAdminKey());
+  while (key) {
+    const resp = await fetch(url, { ...options, headers: { ...options.headers, "X-Admin-Key": key } });
+    if (resp.status !== 401) {
+      if (resp.status !== 503) sessionStorage.setItem("adminKey", key);
+      return resp;
+    }
+    sessionStorage.removeItem("adminKey");
+    key = await askAdminKey("Khóa không đúng, hãy nhập lại.");
+  }
+  return null;
 }
 
 function simpleMarkdown(text) {
@@ -136,16 +265,6 @@ function simpleMarkdown(text) {
     .replace(/\n/g, "<br/>");
 }
 
-function stripMarkdownForSpeech(text) {
-  return String(text || "")
-    .replace(/\*\*(.+?)\*\*/g, "$1")
-    .replace(/\*(.+?)\*/g, "$1")
-    .replace(/`(.+?)`/g, "$1")
-    .replace(/[•💡🤖🏛️🌙✨🌧️🎒]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 /* ================= START LOCATION: GPS + ADDRESS SEARCH + MAP PICKER ================= */
 function updateStartCoordinates(lat, lon, labelText, triggerOptimize = false) {
   const clampedLat = Math.max(20.90, Math.min(21.15, Number(lat)));
@@ -153,10 +272,10 @@ function updateStartCoordinates(lat, lon, labelText, triggerOptimize = false) {
 
   document.getElementById("input-start-lat").value = clampedLat.toFixed(5);
   document.getElementById("input-start-lon").value = clampedLon.toFixed(5);
-  document.getElementById("start-coord-badge").textContent = `${clampedLat.toFixed(4)}, ${clampedLon.toFixed(4)}`;
 
   if (labelText) {
     document.getElementById("start-address-input").value = labelText;
+    state.startLabel = labelText;
   }
 
   if (state.startMarker) {
@@ -193,32 +312,33 @@ async function reverseGeocode(lat, lon) {
         bestPoi = p;
       }
     });
-    return `Gần ${bestPoi.name} (${bestPoi.district})`;
+    return `Gần ${bestPoi.name} (${bestPoi.ward})`;
   }
   return `Vị trí (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
 }
 
-async function searchStartAddress() {
+/* Returns whether the typed address was found (and made the start point) */
+async function searchStartAddress({ optimize = true } = {}) {
   const query = document.getElementById("start-address-input").value.trim();
   const statusEl = document.getElementById("start-location-status");
-  if (!query) return;
+  if (!query) return false;
 
-  statusEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1 text-cyan-400"></i>Đang tìm tọa độ địa chỉ...';
+  statusEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1 text-cyan-400"></i>Đang tìm địa chỉ...';
 
-  // 1. Check local 255 Hanoi POIs first for instant exact match
-  const lower = query.toLowerCase();
-  const matchedPoi = state.pois.find(
-    (p) =>
-      p.name.toLowerCase().includes(lower) ||
-      (p.name_en && p.name_en.toLowerCase().includes(lower)) ||
-      (p.address && p.address.toLowerCase().includes(lower))
-  );
+  // 1. Known places first, by name only: a street name belongs to the address search below
+  // (very short text like "a" would match almost any name)
+  const plain = (text) => String(text || "").normalize("NFC").toLowerCase();
+  const fold = (text) => plain(text).normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d");
+  const nameHas = (normalize) => (p) => [p.name, p.name_en].some((name) => normalize(name).includes(normalize(query)));
+  const typedWithoutAccents = fold(query) === plain(query);
+  const matchedPoi =
+    query.length >= 3 && (state.pois.find(nameHas(plain)) || (typedWithoutAccents && state.pois.find(nameHas(fold))));
 
   if (matchedPoi) {
-    updateStartCoordinates(matchedPoi.lat, matchedPoi.lon, `${matchedPoi.name} (${matchedPoi.district})`, true);
+    updateStartCoordinates(matchedPoi.lat, matchedPoi.lon, `${matchedPoi.name} (${matchedPoi.ward})`, optimize);
     state.map.setView([matchedPoi.lat, matchedPoi.lon], 15);
-    statusEl.innerHTML = `<span class="text-emerald-400">✓ Đã đặt điểm xuất phát tại: <b>${escapeHtml(matchedPoi.name)}</b></span>`;
-    return;
+    statusEl.innerHTML = `<span class="text-emerald-400">✓ Đi từ: <b>${escapeHtml(matchedPoi.name)}</b></span>`;
+    return true;
   }
 
   // 2. Query OpenStreetMap Nominatim Geocoder within Hanoi
@@ -236,10 +356,10 @@ async function searchStartAddress() {
         const lon = Number(hit.lon);
         if (lat >= 20.90 && lat <= 21.15 && lon >= 105.70 && lon <= 105.98) {
           const label = hit.display_name.split(",").slice(0, 3).join(",").trim();
-          updateStartCoordinates(lat, lon, label, true);
+          updateStartCoordinates(lat, lon, label, optimize);
           state.map.setView([lat, lon], 15);
-          statusEl.innerHTML = `<span class="text-emerald-400">✓ Đã tìm thấy: <b>${escapeHtml(label)}</b></span>`;
-          return;
+          statusEl.innerHTML = `<span class="text-emerald-400">✓ Đi từ: <b>${escapeHtml(label)}</b></span>`;
+          return true;
         }
       }
     }
@@ -247,43 +367,34 @@ async function searchStartAddress() {
     // ignore network failure
   }
 
-  statusEl.innerHTML = `<span class="text-amber-300">⚠️ Không tìm thấy địa chỉ chính xác, hãy thử tên đường/quận tại Hà Nội hoặc chấm trực tiếp trên bản đồ!</span>`;
+  statusEl.innerHTML = `<span class="text-amber-300">Không tìm thấy địa chỉ này ở Hà Nội. Hãy thử tên đường, hoặc chọn trên bản đồ.</span>`;
+  return false;
 }
 
-function requestBrowserGeolocation(silentOnLoad = false) {
+function requestBrowserGeolocation() {
   const statusEl = document.getElementById("start-location-status");
   if (!navigator.geolocation) {
-    if (!silentOnLoad) {
-      statusEl.innerHTML = '<span class="text-rose-400">Trình duyệt của bạn không hỗ trợ định vị GPS.</span>';
-    }
+    statusEl.innerHTML = '<span class="text-rose-300">Trình duyệt này không hỗ trợ định vị.</span>';
     return;
   }
-
-  statusEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1 text-emerald-400"></i>Đang yêu cầu quyền truy cập vị trí GPS của bạn...';
-
+  statusEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1 text-cyan-400"></i>Đang lấy vị trí của bạn...';
   navigator.geolocation.getCurrentPosition(
-    async (pos) => {
-      const { latitude, longitude } = pos.coords;
-      // Check if user's physical GPS is within Hanoi area
+    async ({ coords: { latitude, longitude } }) => {
       const inHanoi = latitude >= 20.90 && latitude <= 21.15 && longitude >= 105.70 && longitude <= 105.98;
-      if (inHanoi) {
-        const addr = await reverseGeocode(latitude, longitude);
-        updateStartCoordinates(latitude, longitude, addr, true);
-        state.map.setView([latitude, longitude], 14);
-        statusEl.innerHTML = `<span class="text-emerald-400">✓ Đã lấy vị trí GPS hiện tại: <b>${escapeHtml(addr)}</b></span>`;
-      } else {
-        // User's GPS is outside Hanoi (e.g., testing from another province/ISP)
-        statusEl.innerHTML = `<span class="text-amber-300">📍 Đã nhận GPS thực (${latitude.toFixed(3)}, ${longitude.toFixed(3)}) nhưng ngoài phạm vi nội đô Hà Nội nên giữ điểm xuất phát tại Trung tâm Hà Nội (bạn có thể tự nhập hoặc chấm điểm bất kỳ).</span>`;
+      if (!inHanoi) {
+        statusEl.innerHTML = '<span class="text-amber-300">Bạn đang ở ngoài khu vực Hà Nội nên điểm xuất phát được giữ nguyên.</span>';
+        return;
       }
+      const addr = await reverseGeocode(latitude, longitude);
+      updateStartCoordinates(latitude, longitude, addr, true);
+      state.map.setView([latitude, longitude], 14);
+      statusEl.innerHTML = `<span class="text-emerald-400">✓ Đi từ: <b>${escapeHtml(addr)}</b></span>`;
     },
     (err) => {
-      if (!silentOnLoad) {
-        statusEl.innerHTML = `<span class="text-amber-300">⚠️ Chưa cấp quyền GPS (${escapeHtml(err.message)}). Bạn có thể tự nhập địa chỉ hoặc bấm "Chấm trên bản đồ".</span>`;
-      } else {
-        statusEl.innerHTML = `💡 Bấm <b>Định vị GPS của tôi</b> để dùng vị trí thực tế, hoặc tự nhập địa chỉ / chấm trên bản đồ.`;
-      }
+      const reason = err.code === err.PERMISSION_DENIED ? "Bạn chưa cho phép trang này lấy vị trí." : "Không lấy được vị trí.";
+      statusEl.innerHTML = `<span class="text-amber-300">${reason} Hãy nhập địa chỉ hoặc chọn trên bản đồ.</span>`;
     },
-    { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 }
+    { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
   );
 }
 
@@ -296,6 +407,7 @@ function initMap() {
   state.routeLayer = L.layerGroup().addTo(state.map);
 
   // Map click handler for picking start location
+  state.map.on("zoomend", placeLaneLines);
   state.map.on("click", async (e) => {
     if (!state.pickingMapStart) return;
     state.pickingMapStart = false;
@@ -304,7 +416,7 @@ function initMap() {
     const addr = await reverseGeocode(lat, lng);
     updateStartCoordinates(lat, lng, addr, true);
     document.getElementById("start-location-status").innerHTML =
-      `<span class="text-emerald-400">✓ Đã chọn điểm xuất phát trên bản đồ: <b>${escapeHtml(addr)}</b></span>`;
+      `<span class="text-emerald-400">✓ Đi từ: <b>${escapeHtml(addr)}</b></span>`;
   });
 }
 
@@ -313,147 +425,180 @@ function setMapTiles(dark) {
   if (state.tileLayer) {
     state.map.removeLayer(state.tileLayer);
   }
-  const url = dark
-    ? "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
-    : "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
-  const attr = dark ? "&copy; OpenStreetMap &copy; CARTO" : "&copy; OpenStreetMap contributors";
-  state.tileLayer = L.tileLayer(url, { attribution: attr, maxZoom: 19 }).addTo(state.map);
+  // Both styles use OpenStreetMap tiles (no API key); the dark one is a CSS filter on the tiles
+  state.tileLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, tuyến đường: <a href="https://project-osrm.org/">OSRM</a>, <a href="https://routing.openstreetmap.de/about.html">FOSSGIS</a>',
+    maxZoom: 19,
+    className: dark ? "map-tiles-dark" : "",
+  }).addTo(state.map);
+}
+
+function placePopup(p) {
+  const meta = categoryOf(p);
+  return `
+    <div style="min-width:215px">
+      <div style="font-weight:700;color:#fbbf24;font-size:14px;margin-bottom:3px">${escapeHtml(p.name)}</div>
+      <div style="font-size:12px;color:#94a3b8;margin-bottom:4px">${escapeHtml(meta.label)} • ${escapeHtml(p.ward)}</div>
+      <div style="font-size:12.5px;margin-bottom:4px">${fmtOpen(p)} &nbsp;•&nbsp; ${fmtCost(p)}</div>
+      <div style="font-size:12.5px;color:#cbd5e1;line-height:1.45">${escapeHtml(p.description_vi)}</div>
+      <a href="${directionsUrl([[p.lat, p.lon]])}" target="_blank" rel="noopener" style="display:inline-block;margin-top:6px;color:#22d3ee;font-size:12.5px">Chỉ đường</a>
+    </div>`;
 }
 
 function renderAllPoisOnMap() {
   if (!state.poiLayer) return;
   state.poiLayer.clearLayers();
+  state.poiMarkers = {};
   state.pois.forEach((p) => {
-    const meta = CAT_META[p.category] || { label: p.category, color: "#94a3b8" };
-    const marker = L.circleMarker([p.lat, p.lon], {
-      radius: p.source && p.source.startsWith("curated") ? 5.2 : 3.8,
-      fillColor: meta.color,
+    state.poiMarkers[p.id] = L.circleMarker([p.lat, p.lon], {
+      radius: p.suggest === false ? 2.8 : p.source.startsWith("curated") ? 5.2 : 3.8,
+      fillColor: categoryOf(p).color,
       color: "#0f172a",
       weight: 1,
       opacity: 0.9,
       fillOpacity: 0.78,
-    });
-    marker.bindPopup(`
-      <div style="min-width:215px">
-        <div style="font-weight:700;color:#fbbf24;font-size:13px;margin-bottom:3px">${escapeHtml(p.name)}</div>
-        <div style="font-size:11px;color:#94a3b8;margin-bottom:4px">${escapeHtml(meta.label)} • ${escapeHtml(p.district)}</div>
-        <div style="font-size:11px;margin-bottom:4px">
-          ⏰ ${fmtHour(p.open_hour)} – ${fmtHour(p.close_hour)} &nbsp;|&nbsp; 💰 ${fmtVnd(p.avg_cost_vnd)}
-        </div>
-        <div style="font-size:11px;color:#cbd5e1;line-height:1.4">${escapeHtml(p.description_vi)}</div>
-      </div>
-    `);
-    marker.addTo(state.poiLayer);
+    })
+      .bindPopup(placePopup(p))
+      .addTo(state.poiLayer);
   });
 }
 
-async function fetchOsrmLegGeometry(fromCoord, toCoord) {
+function showOnMap(poiId) {
+  const marker = state.poiMarkers[poiId];
+  if (!marker) return;
+  switchTab("planner");
+  document.getElementById("hanoi-map").scrollIntoView({ behavior: "smooth", block: "center" });
+  setTimeout(() => {
+    state.map.invalidateSize();
+    state.map.setView(marker.getLatLng(), 16);
+    marker.openPopup();
+  }, 200); // the map has no size while its tab is hidden
+}
+
+const EARTH_M_PER_DEG = 111320;
+
+/* Metres between two [lat, lon] points (flat approximation, fine within a city) */
+function metresBetween([lat1, lon1], [lat2, lon2]) {
+  const kx = EARTH_M_PER_DEG * Math.cos((lat1 * Math.PI) / 180);
+  return Math.hypot((lat2 - lat1) * EARTH_M_PER_DEG, (lon2 - lon1) * kx);
+}
+
+/* Street geometry from a public OSRM server, or null when it does not answer in time */
+async function fetchStreetPath(from, to, onFoot) {
+  const service = onFoot
+    ? "https://routing.openstreetmap.de/routed-foot/route/v1/foot"
+    : "https://router.project-osrm.org/route/v1/driving";
   try {
-    const coordStr = `${fromCoord[1]},${fromCoord[0]};${toCoord[1]},${toCoord[0]}`;
     const resp = await fetch(
-      `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`,
+      `${service}/${from[1]},${from[0]};${to[1]},${to[0]}?overview=full&geometries=geojson`,
       { signal: AbortSignal.timeout(3500) }
     );
-    if (resp.ok) {
-      const data = await resp.json();
-      if (data.routes && data.routes.length > 0) {
-        return data.routes[0].geometry.coordinates.map(([lon, lat]) => [lat, lon]);
-      }
-    }
-  } catch (_e) {
-    // Fallback to straight segment
+    if (!resp.ok) return null;
+    const coords = (await resp.json()).routes?.[0]?.geometry.coordinates;
+    return coords?.length > 1 ? coords.map(([lon, lat]) => [lat, lon]) : null;
+  } catch {
+    return null;
   }
-  return [fromCoord, toCoord];
 }
+
+const WALK_LEG_M = 300; // nobody takes a motorbike or car for less
+const WALK_GAP_M = 25; // a street ending further away than this needs a walking path to the place
 
 /**
- * Parallel Offset Algorithm for Overlapping Route Segments:
- * Detects segments of leg `legIdx` that share the same street corridor with any earlier leg
- * (`distance < ~22m`) and shifts them laterally perpendicular to the canonical road bearing
- * so overlapping legs render side-by-side in parallel colored lanes instead of covering each other.
+ * One leg as `ride` (solid line) plus `walks` (dotted lines). Routers only return points on the
+ * street network, and the one for cars knows no pedestrian streets such as Tống Duy Tân: it stops
+ * at the nearest road for cars. The rest of the way is therefore added on foot, up to the place.
  */
-function offsetOverlappingLegGeometry(coords, priorSegments) {
-  if (coords.length < 2) return coords;
+async function fetchLeg(from, to, transportMode) {
+  const onFoot = transportMode === "walk" || metresBetween(from, to) < WALK_LEG_M;
+  const ride = (await fetchStreetPath(from, to, onFoot)) || (onFoot && (await fetchStreetPath(from, to, false)));
+  if (!ride) return { ride: null, walks: [[from, to]] };
 
-  // Densify long segments slightly for smooth parallel lane rendering
-  const dense = [];
-  for (let i = 0; i < coords.length - 1; i++) {
-    const [lat1, lon1] = coords[i];
-    const [lat2, lon2] = coords[i + 1];
-    dense.push([lat1, lon1]);
-    const distDeg = Math.hypot(lat2 - lat1, lon2 - lon1);
-    if (distDeg > 0.0012) {
-      const steps = Math.min(8, Math.ceil(distDeg / 0.0005));
-      for (let s = 1; s < steps; s++) {
-        const t = s / steps;
-        dense.push([lat1 + (lat2 - lat1) * t, lon1 + (lon2 - lon1) * t]);
-      }
-    }
-  }
-  dense.push(coords[coords.length - 1]);
-
-  const shifted = [];
-  const CORRIDOR_THRESHOLD_DEG = 0.00024; // ~25 meters in Hanoi
-  const LANE_OFFSET_DEG = 0.00011; // ~12 meters lateral lane separation
-
-  for (let i = 0; i < dense.length; i++) {
-    const [lat, lon] = dense[i];
-    const prev = dense[Math.max(0, i - 1)];
-    const next = dense[Math.min(dense.length - 1, i + 1)];
-
-    let dLat = next[0] - prev[0];
-    let dLon = next[1] - prev[1];
-    const len = Math.hypot(dLat, dLon) || 1e-9;
-    dLat /= len;
-    dLon /= len;
-
-    // Canonicalize road tangent direction so forward and reverse directions share the SAME normal axis!
-    let cLat = dLat;
-    let cLon = dLon;
-    if (cLat < -1e-6 || (Math.abs(cLat) <= 1e-6 && cLon < 0)) {
-      cLat = -cLat;
-      cLon = -cLon;
-    }
-    // Unit normal vector perpendicular to canonical road direction
-    const nLat = -cLon;
-    const nLon = cLat;
-
-    // Count how many prior legs pass through this road corridor
-    const overlappingLegs = new Set();
-    for (const seg of priorSegments) {
-      if (Math.hypot(lat - seg.midLat, lon - seg.midLon) < CORRIDOR_THRESHOLD_DEG) {
-        overlappingLegs.add(seg.legIdx);
-      }
-    }
-
-    const overlapCount = overlappingLegs.size;
-    if (overlapCount === 0) {
-      shifted.push([lat, lon]);
-    } else {
-      // Alternate left/right parallel lanes (+1, -1, +2, -2...) relative to the original street centerline
-      const laneMultiplier = (overlapCount % 2 === 1 ? 1 : -1) * Math.ceil(overlapCount / 2);
-      shifted.push([
-        lat + nLat * LANE_OFFSET_DEG * laneMultiplier,
-        lon + nLon * LANE_OFFSET_DEG * laneMultiplier,
-      ]);
-    }
-  }
-
-  // Register this leg's original segments into priorSegments for subsequent legs
-  for (let i = 0; i < dense.length - 1; i++) {
-    priorSegments.push({
-      legIdx: priorSegments.currentLegIdx || 0,
-      midLat: (dense[i][0] + dense[i + 1][0]) * 0.5,
-      midLon: (dense[i][1] + dense[i + 1][1]) * 0.5,
-    });
-  }
-
-  return shifted;
+  const walk = async (a, b) => {
+    const gap = metresBetween(a, b);
+    if (gap < 3) return null;
+    const path = !onFoot && gap > WALK_GAP_M ? await fetchStreetPath(a, b, true) : null;
+    return path ? [a, ...path, b] : [a, b];
+  };
+  const walks = await Promise.all([walk(from, ride[0]), walk(ride[ride.length - 1], to)]);
+  return { ride, walks: walks.filter(Boolean) };
 }
 
-async function renderRoutesOnMap(result) {
+const LANE_STEP_M = 25; // legs are compared in pieces of this length
+const LANE_NEAR_M = 14; // closer than this and parallel: the same street
+const LANE_PX = 6; // distance on screen between legs that share a street
+
+/**
+ * Split each ride into short pieces and give the pieces that share a street with an earlier leg
+ * a lane of their own, so the colours lie side by side. A leg keeps one lane for its whole length.
+ */
+function assignLanes(rides) {
+  const placed = []; // pieces of the legs handled so far
+  return rides.map((ride) => {
+    if (!ride) return null;
+    const points = [ride[0]];
+    for (let i = 1; i < ride.length; i++) {
+      const steps = Math.max(1, Math.ceil(metresBetween(ride[i - 1], ride[i]) / LANE_STEP_M));
+      for (let k = 1; k <= steps; k++) {
+        points.push([0, 1].map((axis) => ride[i - 1][axis] + ((ride[i][axis] - ride[i - 1][axis]) * k) / steps));
+      }
+    }
+    const kx = Math.cos((points[0][0] * Math.PI) / 180);
+    const pieces = points.slice(1).map((end, i) => {
+      const dy = end[0] - points[i][0];
+      const dx = (end[1] - points[i][1]) * kx;
+      const len = Math.hypot(dx, dy) || 1e-12;
+      return { mid: [(end[0] + points[i][0]) / 2, (end[1] + points[i][1]) / 2], dir: [dx / len, dy / len] };
+    });
+    // Compare positions across the street; along it, pieces may be up to one step apart
+    const sharesStreet = (piece, other) => {
+      if (Math.abs(piece.dir[0] * other.dir[0] + piece.dir[1] * other.dir[1]) < 0.9) return false;
+      const dy = (piece.mid[0] - other.mid[0]) * EARTH_M_PER_DEG;
+      const dx = (piece.mid[1] - other.mid[1]) * EARTH_M_PER_DEG * kx;
+      const along = Math.abs(dx * other.dir[0] + dy * other.dir[1]);
+      const across = Math.abs(dx * other.dir[1] - dy * other.dir[0]);
+      return along <= LANE_STEP_M && across <= LANE_NEAR_M;
+    };
+    let lane = 0;
+    const shared = pieces.map((piece) => {
+      const others = placed.filter((other) => sharesStreet(piece, other));
+      others.forEach((other) => { lane = Math.max(lane, other.lane + 1); });
+      return others.length > 0;
+    });
+    pieces.forEach((piece, i) => placed.push({ ...piece, lane: shared[i] ? lane : 0 }));
+    return { points, shared, lane };
+  });
+}
+
+/* Move the shared parts of a leg to the right of its direction of travel, in screen pixels */
+function laneLatLngs({ points, shared, lane }) {
+  if (!lane) return points;
+  const px = points.map((point) => state.map.latLngToLayerPoint(point));
+  return px.map((pt, i) => {
+    if (!(shared[i - 1] || shared[i])) return points[i];
+    const before = px[Math.max(0, i - 1)];
+    const after = px[Math.min(px.length - 1, i + 1)];
+    const len = Math.hypot(after.x - before.x, after.y - before.y);
+    if (!len) return points[i];
+    const shift = (lane * LANE_PX) / len;
+    return state.map.layerPointToLatLng([pt.x - (after.y - before.y) * shift, pt.y + (after.x - before.x) * shift]);
+  });
+}
+
+/* Offsets are in pixels, so the lines are placed again after every zoom */
+function placeLaneLines() {
+  state.laneLines.forEach(({ leg, lines }) => {
+    const latLngs = laneLatLngs(leg);
+    lines.forEach((line) => line.setLatLngs(latLngs));
+  });
+}
+
+async function renderRoutesOnMap(result, transportMode = state.lastTransport) {
+  const runId = ++state.renderRunId;
   state.routeLayer.clearLayers();
   state.baselineLayer.clearLayers();
+  state.laneLines = [];
+  state.lastTransport = transportMode;
 
   const start = result.start_point;
   const optStops = result.optimized.stops || [];
@@ -469,7 +614,7 @@ async function renderRoutesOnMap(result) {
       iconAnchor: [17, 17],
     }),
   })
-    .bindPopup("<b>Điểm xuất phát của bạn (S)</b><br/><span style='font-size:11px;color:#94a3b8'>Có thể kéo thả điểm S tới vị trí bất kỳ</span>")
+    .bindPopup("<b>Điểm xuất phát</b><br/><span style='font-size:12px;color:#94a3b8'>Kéo điểm S để đổi chỗ xuất phát</span>")
     .addTo(state.routeLayer);
 
   state.startMarker.on("dragend", async (ev) => {
@@ -477,7 +622,7 @@ async function renderRoutesOnMap(result) {
     const addr = await reverseGeocode(pos.lat, pos.lng);
     updateStartCoordinates(pos.lat, pos.lng, addr, true);
     document.getElementById("start-location-status").innerHTML =
-      `<span class="text-emerald-400">✓ Đã kéo điểm xuất phát tới: <b>${escapeHtml(addr)}</b></span>`;
+      `<span class="text-emerald-400">✓ Đi từ: <b>${escapeHtml(addr)}</b></span>`;
   });
 
   if (state.showBaselineRoute && baseStops.length > 0) {
@@ -506,60 +651,56 @@ async function renderRoutesOnMap(result) {
     })),
   ];
 
-  // Fetch each leg's street polyline in parallel
-  const rawLegGeoms = await Promise.all(
+  const legs = await Promise.all(
     optStops.map((_s, idx) =>
-      fetchOsrmLegGeometry(
+      fetchLeg(
         [waypoints[idx].lat, waypoints[idx].lon],
-        [waypoints[idx + 1].lat, waypoints[idx + 1].lon]
+        [waypoints[idx + 1].lat, waypoints[idx + 1].lon],
+        transportMode
       )
     )
   );
 
-  const priorSegments = [];
+  // A newer route started drawing while the streets were loading: drop this one instead of overlapping it
+  if (runId !== state.renderRunId) return;
+
+  const lanes = assignLanes(legs.map((leg) => leg.ride));
   const legendItemsHtml = [];
 
-  rawLegGeoms.forEach((geom, idx) => {
+  legs.forEach((leg, idx) => {
     const palette = LEG_PALETTE[idx % LEG_PALETTE.length];
     const stop = optStops[idx];
     const fromTag = idx === 0 ? "S" : `#${idx}`;
     const toTag = `#${stop.order}`;
 
-    priorSegments.currentLegIdx = idx + 1;
-    const offsetGeom = offsetOverlappingLegGeometry(geom, priorSegments);
+    // Every line has a dark casing underneath so that neighbouring colours stand out
+    const draw = (coords, style = {}) =>
+      [
+        { color: "#020617", weight: 7.5, opacity: 0.85 },
+        { color: palette.hex, weight: 4.8, opacity: 0.98 },
+      ].map((base) => L.polyline(coords, { lineCap: "round", lineJoin: "round", ...base, ...style }).addTo(state.routeLayer));
 
-    // Dark casing underneath so side-by-side parallel colored lines stand out sharply
-    L.polyline(offsetGeom, {
-      color: "#020617",
-      weight: 7.5,
-      opacity: 0.85,
-      lineCap: "round",
-      lineJoin: "round",
-    }).addTo(state.routeLayer);
-
-    // Colored leg line
-    const legLine = L.polyline(offsetGeom, {
-      color: palette.hex,
-      weight: 4.8,
-      opacity: 0.98,
-      lineCap: "round",
-      lineJoin: "round",
-    }).addTo(state.routeLayer);
+    const walkLines = leg.walks.map((path) => draw(path, { dashArray: "1, 9" }));
+    const rideLines = lanes[idx] ? draw(laneLatLngs(lanes[idx])) : null;
+    if (rideLines) state.laneLines.push({ leg: lanes[idx], lines: rideLines });
+    const legLine = (rideLines || walkLines[0])[1];
 
     legLine.bindTooltip(
-      `<b>Chặng ${idx + 1} (${fromTag} → ${toTag})</b>: ${stop.distance_from_prev_km} km • ${stop.travel_from_prev_min} phút`,
+      `<b>Chặng ${idx + 1} (${fromTag} → ${toTag})</b>: ${stop.distance_from_prev_km} km • ${Math.round(stop.travel_from_prev_min)} phút`,
       { sticky: true }
     );
 
     legendItemsHtml.push(`
       <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-700/80">
         <span class="w-3.5 h-1.5 rounded-full" style="background:${palette.hex}"></span>
-        <b style="color:${palette.hex}">Chặng ${idx + 1} (${fromTag} → ${toTag})</b>
-        <span class="text-slate-400">${stop.distance_from_prev_km}km • ${stop.travel_from_prev_min}p</span>
+        <b style="color:${palette.hex}">${fromTag} → ${toTag}</b>
+        <span class="text-slate-400">${stop.distance_from_prev_km} km • ${Math.round(stop.travel_from_prev_min)} phút</span>
       </span>
     `);
   });
 
+  const walksApart = legs.some((leg) => leg.ride && leg.walks.some((path) => metresBetween(path[0], path[path.length - 1]) > WALK_GAP_M));
+  if (walksApart) legendItemsHtml.push('<span class="text-slate-400 self-center">Nét chấm: đoạn đi bộ</span>');
   legendEl.innerHTML = legendItemsHtml.join("");
 
   // Draw numbered markers colored by their incoming leg color
@@ -574,18 +715,7 @@ async function renderRoutesOnMap(result) {
         iconAnchor: [16, 16],
       }),
     })
-      .bindPopup(`
-        <div style="min-width:225px">
-          <div style="font-weight:800;color:${palette.hex};font-size:13px">#${s.order} ${escapeHtml(p.name)}</div>
-          <div style="font-size:11px;color:#22d3ee;margin:3px 0">
-            ⏰ ${s.start_time} – ${s.departure_time} &nbsp;|&nbsp; AI Match: ${s.match_percent}%
-          </div>
-          <div style="font-size:11px;margin-bottom:4px">
-            🚗 Chặng ${idx + 1}: ${s.distance_from_prev_km} km (${s.travel_from_prev_min}p) | 💰 ${fmtVnd(p.avg_cost_vnd)}
-          </div>
-          <div style="font-size:11px;color:#cbd5e1">${escapeHtml(p.description_vi)}</div>
-        </div>
-      `)
+      .bindPopup(`<div style="font-size:12.5px;color:#22d3ee">Điểm ${s.order}: ${shortTime(s.start_time)} – ${shortTime(s.departure_time)}</div>${placePopup(p)}`)
       .addTo(state.routeLayer);
   });
 
@@ -610,117 +740,157 @@ function collectPlannerPayload() {
     weather: document.getElementById("input-weather").value,
     companion: document.getElementById("input-companion").value,
     preferred_district: document.getElementById("input-district").value,
-    preferred_categories: selectedCats.length ? selectedCats : ["heritage_night", "night_food"],
+    preferred_categories: selectedCats, // empty: the server goes by what the visitor wrote
     start_lat: lat,
     start_lon: lon,
     only_night_economy: document.getElementById("input-night-only").checked,
   };
 }
 
-async function runOptimization() {
-  const btn = document.getElementById("btn-optimize");
-  const payload = collectPlannerPayload();
-  if (payload.end_hour <= payload.start_hour) {
-    alert("Giờ kết thúc phải lớn hơn giờ bắt đầu!");
-    return;
-  }
-
-  btn.disabled = true;
-  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>Đang chạy Contrastive Learning + TOPTW...</span>';
-
-  try {
-    const [optRes, recRes] = await Promise.all([
-      fetch("/api/optimize-itinerary", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      }),
-      fetch("/api/recommend", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...payload, top_k: 8, enforce_open_window: true }),
-      }),
-    ]);
-
-    if (!optRes.ok) throw new Error(await optRes.text());
-    const optData = await optRes.json();
-    const recData = await recRes.json();
-
-    state.lastOptimize = optData;
-    renderTimeline(optData);
-    renderComparison(optData);
-    renderMiniRecs(recData.recommendations || []);
-    await renderRoutesOnMap(optData);
-  } catch (err) {
-    console.error(err);
-    document.getElementById("timeline-container").innerHTML =
-      `<div class="text-xs text-rose-400">Lỗi khi tối ưu lịch trình: ${escapeHtml(err.message)}</div>`;
-  } finally {
-    btn.disabled = false;
-    btn.innerHTML = '<i class="fa-solid fa-sparkles"></i><span>Tối ưu hóa Lộ trình AI (Contrastive + TOPTW)</span>';
+/* End times before the start make no sense: disable them and move the choice if needed */
+function syncEndOptions() {
+  const start = Number(document.getElementById("input-start").value);
+  const end = document.getElementById("input-end");
+  const options = [...end.options];
+  options.forEach((o) => { o.disabled = Number(o.value) < start + 1; });
+  if (end.selectedOptions[0].disabled) {
+    end.value = (options.find((o) => Number(o.value) >= start + 3) || options[options.length - 1]).value;
   }
 }
 
-function renderTimeline(data) {
+/* Keep labels in step with the inputs and tell when the itinerary on screen is out of date */
+function refreshPlannerUi() {
+  syncEndOptions();
+  const value = (id) => document.getElementById(id).value;
+  const label = (id) => document.getElementById(id).selectedOptions[0].textContent;
+  document.getElementById("budget-label").textContent = fmtVnd(value("input-budget"));
+  document.getElementById("stops-label").textContent = `${value("input-stops")} điểm`;
+  document.getElementById("more-summary").textContent =
+    `(${label("input-transport").toLowerCase()}, ${label("input-companion").toLowerCase()}, ${label("input-district")})`;
+  const stale = Boolean(state.plannedPayload) && state.plannedPayload !== JSON.stringify(collectPlannerPayload());
+  const notice = document.getElementById("stale-notice");
+  notice.classList.toggle("hidden", !stale);
+  notice.classList.toggle("flex", stale);
+}
+
+async function runOptimization({ scroll = false } = {}) {
+  const btn = document.getElementById("btn-optimize");
+  syncEndOptions();
+  const payload = collectPlannerPayload();
+  const runId = ++state.optimizeRunId;
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>Đang lập lịch trình...</span>';
+
+  try {
+    const post = (url, body) =>
+      fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(readJson);
+    const [plan, recs] = await Promise.all([
+      post("/api/optimize-itinerary", payload),
+      post("/api/recommend", { ...payload, top_k: 12, enforce_open_window: true }),
+    ]);
+    if (runId !== state.optimizeRunId) return; // superseded by a newer request
+
+    state.lastOptimize = plan;
+    state.plannedPayload = JSON.stringify(payload);
+    renderTimeline(plan, payload);
+    renderComparison(plan);
+    const planned = new Set(plan.optimized.stops.map((s) => s.poi.id));
+    renderMiniRecs((recs.recommendations || []).filter((r) => !planned.has(r.poi.id)).slice(0, 5));
+    refreshPlannerUi();
+    renderRoutesOnMap(plan, payload.transport_mode); // street geometry loads in the background
+    if (scroll) document.getElementById("itinerary-results").scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (err) {
+    console.error(err);
+    if (runId !== state.optimizeRunId) return;
+    showToast(`Chưa lập được lịch trình: ${describeError(err)}`, true);
+    if (!state.lastOptimize) {
+      document.getElementById("timeline-container").innerHTML =
+        '<p class="text-sm text-rose-300">Chưa lập được lịch trình. Hãy bấm “Lập lịch trình” để thử lại.</p>';
+    }
+  } finally {
+    if (runId === state.optimizeRunId) {
+      btn.disabled = false;
+      btn.innerHTML = '<i class="fa-solid fa-route"></i><span>Lập lịch trình</span>';
+    }
+  }
+}
+
+function itineraryText(data) {
+  const s = data.optimized.summary;
+  const lines = data.optimized.stops.map(
+    (stop) => `${shortTime(stop.start_time)} – ${shortTime(stop.departure_time)}: ${stop.poi.name}, ${stop.poi.address} (${fmtCost(stop.poi)})`
+  );
+  return [`Lịch trình tối Hà Nội, ${shortTime(s.start_time)} – ${shortTime(s.end_time)}, tổng ${fmtVnd(s.total_cost_vnd)}`, ...lines].join("\n");
+}
+
+async function copyItinerary() {
+  if (!state.lastOptimize) return;
+  try {
+    await navigator.clipboard.writeText(itineraryText(state.lastOptimize));
+    showToast("Đã sao chép lịch trình.");
+  } catch {
+    showToast("Trình duyệt không cho phép sao chép.", true);
+  }
+}
+
+function renderTimeline(data, payload) {
   const stops = data.optimized.stops || [];
   const s = data.optimized.summary;
-  document.getElementById("itinerary-span-badge").textContent =
-    `${s.start_time} → ${s.end_time} • ${s.stop_count} điểm • ${fmtVnd(s.total_cost_vnd)}`;
+  document.getElementById("itinerary-span-badge").textContent = stops.length
+    ? `${shortTime(s.start_time)} → ${shortTime(s.end_time)} • ${s.stop_count} điểm • ${fmtVnd(s.total_cost_vnd)}`
+    : "Chưa có điểm nào";
+
+  const actions = document.getElementById("itinerary-actions");
+  actions.classList.toggle("hidden", !stops.length);
+  actions.classList.toggle("flex", stops.length > 0);
 
   const container = document.getElementById("timeline-container");
   if (!stops.length) {
-    container.innerHTML = `<div class="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
-      Không tìm thấy lịch trình thỏa mãn đồng thời khung giờ và ngân sách quá hẹp. Hãy thử nới rộng khung giờ hoặc ngân sách!
+    container.innerHTML = `<div class="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">
+      Không có nơi nào vừa mở cửa trong khung giờ này vừa hợp ngân sách. Hãy thử kéo dài thời gian, tăng ngân sách hoặc bỏ chọn khu vực.
     </div>`;
     return;
   }
 
-  container.innerHTML = stops
+  const start = [data.start_point.lat, data.start_point.lon];
+  const points = stops.map((stop) => [stop.poi.lat, stop.poi.lon]);
+  document.getElementById("link-full-route").href = directionsUrl(points, payload.transport_mode, start);
+
+  const districtNote = data.district_relaxed
+    ? `<div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">
+        ${escapeHtml(payload.preferred_district)} không có nơi nào hợp khung giờ và ngân sách, nên lịch trình lấy cả các khu khác.
+      </div>`
+    : "";
+
+  container.innerHTML = districtNote + stops
     .map((stop, idx) => {
       const p = stop.poi;
-      const meta = CAT_META[p.category] || { label: p.category, color: "#f59e0b" };
-      const legColor = LEG_PALETTE[idx % LEG_PALETTE.length];
-      const fromTag = idx === 0 ? "S" : `#${idx}`;
+      const color = LEG_PALETTE[idx % LEG_PALETTE.length].hex;
+      const from = idx === 0 ? start : points[idx - 1];
       const reasons = (stop.reasons || [])
-        .map((r) => `<span class="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">${escapeHtml(r)}</span>`)
+        .map((r) => `<span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">${escapeHtml(r)}</span>`)
         .join("");
-
       return `
         <div class="timeline-item">
-          <div class="absolute left-0 top-1 w-8 h-8 rounded-full flex items-center justify-center font-extrabold text-xs text-slate-950 shadow-md" style="background:${legColor.hex}">
-            ${stop.order}
-          </div>
-          <div class="glass-sub rounded-xl p-3.5 hover:border-amber-400/40 transition" style="border-left: 3px solid ${legColor.hex}">
-            <div class="flex flex-wrap items-start justify-between gap-2 mb-1">
-              <div>
-                <div class="flex items-center gap-2">
-                  <span class="text-[10px] font-bold px-2 py-0.5 rounded" style="background:${legColor.hex}22;color:${legColor.hex}">
-                    Chặng ${idx + 1} (${fromTag} → #${stop.order})
-                  </span>
-                  <h4 class="text-sm font-bold text-white">${escapeHtml(p.name)}</h4>
-                </div>
-                <p class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(meta.label)} • ${escapeHtml(p.district)} • ${escapeHtml(p.address)}</p>
-              </div>
-              <div class="text-right">
-                <span class="inline-block text-[11px] font-bold px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                  AI Match ${stop.match_percent}%
-                </span>
-                <div class="text-[10px] text-slate-400 mt-0.5">cos = ${stop.cosine_similarity}</div>
-              </div>
+          <div class="absolute left-0 top-1 w-8 h-8 rounded-full flex items-center justify-center font-extrabold text-xs text-slate-950 shadow-md" style="background:${color}">${stop.order}</div>
+          <div class="glass-sub rounded-xl p-3.5" style="border-left: 3px solid ${color}">
+            <div class="text-xs text-slate-400 mb-1">
+              <i class="fa-solid fa-route mr-1"></i>${stop.distance_from_prev_km} km, khoảng ${Math.round(stop.travel_from_prev_min)} phút từ ${idx === 0 ? "điểm xuất phát" : `điểm ${idx}`}
+              ${stop.wait_min >= 1 ? `<span class="text-amber-300"> • chờ mở cửa ${Math.round(stop.wait_min)} phút</span>` : ""}
             </div>
-
-            <div class="flex flex-wrap items-center gap-3 text-[11px] text-cyan-300 my-2">
-              <span><i class="fa-regular fa-clock mr-1"></i><b>${stop.start_time} – ${stop.departure_time}</b> (${p.duration_min}p)</span>
-              <span style="color:${legColor.hex}"><i class="fa-solid fa-route mr-1"></i>Di chuyển: <b>${stop.distance_from_prev_km} km</b> (${stop.travel_from_prev_min}p)</span>
-              <span><i class="fa-solid fa-wallet mr-1 text-emerald-400"></i>${fmtVnd(p.avg_cost_vnd)}</span>
-              ${stop.wait_min > 0 ? `<span class="text-amber-300"><i class="fa-solid fa-hourglass-half mr-1"></i>Chờ mở cửa: ${stop.wait_min}p</span>` : ""}
+            <div class="text-sm text-cyan-300 font-bold">${shortTime(stop.start_time)} – ${shortTime(stop.departure_time)}</div>
+            <h3 class="text-base font-bold text-white leading-snug">${escapeHtml(p.name)}</h3>
+            <p class="text-xs text-slate-400 mb-1.5">${escapeHtml(categoryOf(p).label)} • ${escapeHtml(p.address)}</p>
+            <p class="text-sm text-slate-300 leading-relaxed mb-2">${escapeHtml(p.description_vi)}</p>
+            <div class="flex flex-wrap gap-1.5 mb-2.5">${reasons}</div>
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+              <span class="text-emerald-300 font-semibold">${fmtCost(p)}</span>
+              <span class="text-slate-300">Hợp ${Math.round(stop.match_percent)}%</span>
+              <a href="${directionsUrl([points[idx]], payload.transport_mode, from)}" target="_blank" rel="noopener" class="text-cyan-300 hover:underline"><i class="fa-solid fa-diamond-turn-right mr-1"></i>Chỉ đường</a>
+              <button type="button" data-show-poi="${escapeHtml(p.id)}" class="text-cyan-300 hover:underline">Xem trên bản đồ</button>
             </div>
-
-            <p class="text-xs text-slate-300 leading-relaxed mb-2">${escapeHtml(p.description_vi)}</p>
-            <div class="flex flex-wrap gap-1.5">${reasons}</div>
           </div>
-        </div>
-      `;
+        </div>`;
     })
     .join("");
 }
@@ -735,28 +905,28 @@ function renderComparison(data) {
 
   document.getElementById("comparison-cards").innerHTML = `
     <div class="glass-sub rounded-xl p-3">
-      <div class="text-[11px] text-slate-400">Giảm quãng đường</div>
+      <div class="text-[11px] text-slate-400">Quãng đường</div>
       <div class="text-lg font-extrabold ${c.distance_saved_km >= 0 ? "text-emerald-400" : "text-amber-300"}">
         ${distSign}${Math.abs(c.distance_saved_km)} km
       </div>
-      <div class="text-[11px] text-slate-400">${c.distance_saved_pct >= 0 ? `Tiết kiệm ${c.distance_saved_pct}%` : "Tối ưu theo gu cá nhân"}</div>
+      <div class="text-[11px] text-slate-400">${c.distance_saved_pct >= 0 ? `Tiết kiệm ${c.distance_saved_pct}%` : "Đi xa hơn để hợp sở thích hơn"}</div>
     </div>
     <div class="glass-sub rounded-xl p-3">
-      <div class="text-[11px] text-slate-400">Độ phù hợp AI tăng</div>
+      <div class="text-[11px] text-slate-400">Hợp sở thích hơn</div>
       <div class="text-lg font-extrabold text-amber-400">
         ${c.ai_match_gain_pct >= 0 ? "+" : ""}${c.ai_match_gain_pct}%
       </div>
-      <div class="text-[11px] text-slate-400">So với chọn ngẫu nhiên</div>
+      <div class="text-[11px] text-slate-400">Điểm do mô hình chấm</div>
     </div>
     <div class="glass-sub rounded-xl p-3">
-      <div class="text-[11px] text-slate-400">Độ phủ Kinh tế đêm</div>
+      <div class="text-[11px] text-slate-400">Điểm hoạt động tối</div>
       <div class="text-lg font-extrabold text-cyan-400">${opt.night_coverage_pct}%</div>
-      <div class="text-[11px] text-slate-400">${opt.night_economy_stops}/${opt.stop_count} điểm sau 18h</div>
+      <div class="text-[11px] text-slate-400">${opt.night_economy_stops}/${opt.stop_count} điểm dừng</div>
     </div>
     <div class="glass-sub rounded-xl p-3">
       <div class="text-[11px] text-slate-400">Thời gian di chuyển</div>
       <div class="text-lg font-extrabold text-violet-300">${timeSign}${Math.abs(c.travel_time_saved_min)} phút</div>
-      <div class="text-[11px] text-slate-400">Tổng ${opt.total_travel_min}p di chuyển</div>
+      <div class="text-[11px] text-slate-400">Cả tuyến ${Math.round(opt.total_travel_min)} phút</div>
     </div>
   `;
 
@@ -772,7 +942,7 @@ function renderComparison(data) {
       <td class="py-2 pl-2 text-right font-bold text-emerald-400">${opt.total_travel_min} phút</td>
     </tr>
     <tr>
-      <td class="py-2 pr-2">Độ khớp sở thích AI</td>
+      <td class="py-2 pr-2">Hợp sở thích</td>
       <td class="py-2 px-2 text-right">${base.avg_ai_match_pct}%</td>
       <td class="py-2 pl-2 text-right font-bold text-amber-300">${opt.avg_ai_match_pct}%</td>
     </tr>
@@ -790,21 +960,18 @@ function renderComparison(data) {
 }
 
 function renderMiniRecs(recs) {
-  const el = document.getElementById("top-recs-mini");
-  el.innerHTML = recs
-    .map((r, i) => {
-      const p = r.poi;
-      return `
-        <div class="glass-sub rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
-          <div class="min-w-0">
-            <div class="font-semibold text-white truncate">${i + 1}. ${escapeHtml(p.name)}</div>
-            <div class="text-[10px] text-slate-400">${escapeHtml(p.district)} • ${fmtHour(p.open_hour)}–${fmtHour(p.close_hour)} • ${fmtVnd(p.avg_cost_vnd)}</div>
-          </div>
-          <span class="shrink-0 text-[11px] font-bold text-amber-300 bg-amber-500/15 px-2 py-0.5 rounded-md">${r.match_percent}%</span>
-        </div>
-      `;
-    })
-    .join("");
+  document.getElementById("top-recs-mini").innerHTML = recs.length
+    ? recs
+        .map(({ poi: p, match_percent }) => `
+          <button type="button" data-show-poi="${escapeHtml(p.id)}" class="w-full text-left glass-sub rounded-xl px-3 py-2 flex items-center justify-between gap-2 hover:border-amber-400/50 transition">
+            <span class="min-w-0">
+              <span class="block text-sm font-semibold text-white truncate">${escapeHtml(p.name)}</span>
+              <span class="block text-xs text-slate-400">${escapeHtml(p.ward)} • ${fmtOpen(p)} • ${fmtCost(p)}</span>
+            </span>
+            <span class="shrink-0 text-xs font-bold text-amber-300">Hợp ${Math.round(match_percent)}%</span>
+          </button>`)
+        .join("")
+    : '<p class="text-sm text-slate-400">Không còn nơi nào khác hợp với lựa chọn này.</p>';
 }
 
 /* ================= POI EXPLORER & ADMIN CRUD ================= */
@@ -814,90 +981,304 @@ async function loadPois() {
   const dist = document.getElementById("poi-filter-dist").value;
   const night = document.getElementById("poi-filter-night").checked;
 
-  const params = new URLSearchParams({ limit: "350" });
+  const params = new URLSearchParams({ limit: "500" });
   if (q) params.set("q", q);
   if (cat !== "all") params.set("category", cat);
   if (dist !== "all") params.set("district", dist);
   if (night) params.set("night_only", "true");
 
-  const resp = await fetch(`/api/pois?${params.toString()}`);
-  const data = await resp.json();
-
-  if (!q && cat === "all" && dist === "all" && !night) {
-    state.pois = data.items;
-    renderAllPoisOnMap();
+  const requestId = ++state.poiRequestId;
+  let data;
+  try {
+    data = await readJson(await fetch(`/api/pois?${params.toString()}`));
+  } catch (err) {
+    if (requestId === state.poiRequestId) {
+      document.getElementById("poi-count-label").textContent = `Không tải được danh sách: ${describeError(err)}`;
+    }
+    return;
   }
+  if (requestId !== state.poiRequestId) return; // a newer search is on its way
+
   renderPoiCards(data.items, data.total);
 }
 
-function renderPoiCards(items, total) {
-  document.getElementById("poi-count-label").textContent = `Hiển thị ${items.length} / ${total} địa điểm du lịch Hà Nội`;
-  const grid = document.getElementById("poi-grid");
-  grid.innerHTML = items
-    .map((p) => {
-      const meta = CAT_META[p.category] || { label: p.category, color: "#94a3b8" };
-      const isCustom = p.source === "admin_created";
-      return `
-        <div class="glass-card rounded-2xl p-4 flex flex-col justify-between gap-2.5 hover:border-amber-400/40 transition">
-          <div>
-            <div class="flex items-start justify-between gap-2 mb-1">
-              <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full" style="background:${meta.color}22;color:${meta.color};border:1px solid ${meta.color}55">
-                ${escapeHtml(meta.label)}
-              </span>
-              <span class="text-[11px] text-amber-300 font-semibold"><i class="fa-solid fa-star text-[10px] mr-0.5"></i>${p.rating}</span>
-            </div>
-            <h4 class="text-sm font-bold text-white mt-1">${escapeHtml(p.name)}</h4>
-            <p class="text-[11px] text-slate-400 mb-2"><i class="fa-solid fa-location-dot mr-1"></i>${escapeHtml(p.address)}</p>
-            <p class="text-xs text-slate-300 line-clamp-3 leading-relaxed">${escapeHtml(p.description_vi)}</p>
-          </div>
-          <div class="pt-2 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <span class="text-cyan-300">⏰ ${fmtHour(p.open_hour)}–${fmtHour(p.close_hour)}</span>
-            <span class="text-emerald-300 font-semibold">${fmtVnd(p.avg_cost_vnd)}</span>
-            <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">${escapeHtml(p.source)}</span>
-            ${
-              isCustom
-                ? `<button onclick="deletePoi('${p.id}')" class="text-rose-400 hover:text-rose-300 text-xs" title="Xóa điểm tùy chỉnh"><i class="fa-solid fa-trash"></i></button>`
-                : ""
-            }
-          </div>
-        </div>
-      `;
-    })
-    .join("");
+/* Every place, for the map, the start address search and place names */
+async function loadAllPois() {
+  try {
+    state.pois = (await readJson(await fetch("/api/pois?limit=500"))).items;
+    renderWardOptions();
+    renderAllPoisOnMap();
+  } catch (err) {
+    showToast(`Không tải được địa điểm lên bản đồ: ${describeError(err)}`, true);
+  }
 }
 
-window.deletePoi = async function (poiId) {
-  if (!confirm("Xóa điểm đến này khỏi cơ sở dữ liệu?")) return;
-  const resp = await fetch(`/api/pois/${poiId}`, { method: "DELETE" });
-  if (resp.ok) {
-    await loadPois();
-    state.analyticsLoaded = false;
+/* The wards that have places, in every area selector */
+function renderWardOptions() {
+  const wards = [...new Set(state.pois.map((p) => p.ward).filter(Boolean))].sort((a, b) => a.localeCompare(b, "vi"));
+  document.querySelectorAll("optgroup[data-wards]").forEach((group) => {
+    const select = group.closest("select");
+    const chosen = select.value;
+    group.innerHTML = wards.map((w) => `<option value="${escapeHtml(w)}">${escapeHtml(w)}</option>`).join("");
+    select.value = chosen;
+    if (select.selectedIndex < 0) select.value = "all";
+  });
+}
+
+const POIS_PER_PAGE = 24;
+
+function renderPoiCards(items, total) {
+  state.shownPois = items;
+  state.shownPoiCount = 0;
+  document.getElementById("poi-count-label").textContent = `Tìm thấy ${total} địa điểm`;
+  document.getElementById("poi-grid").innerHTML = items.length
+    ? ""
+    : '<p class="text-sm text-slate-400">Không tìm thấy địa điểm phù hợp. Hãy thử từ khóa ngắn hơn hoặc bỏ bớt bộ lọc.</p>';
+  showMorePois();
+}
+
+function showMorePois() {
+  const next = state.shownPois.slice(state.shownPoiCount, state.shownPoiCount + POIS_PER_PAGE);
+  state.shownPoiCount += next.length;
+  document.getElementById("poi-grid").insertAdjacentHTML("beforeend", next.map(poiCard).join(""));
+  document.getElementById("btn-more-pois").classList.toggle("hidden", state.shownPoiCount >= state.shownPois.length);
+}
+
+function poiCard(p) {
+  const meta = categoryOf(p);
+  return `
+    <article class="glass-card rounded-2xl p-4 flex flex-col justify-between gap-2.5">
+      <div>
+        <div class="flex items-start justify-between gap-2 mb-1">
+          <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full" style="background:${meta.color}22;color:${meta.color};border:1px solid ${meta.color}55">${escapeHtml(meta.label)}</span>
+          ${p.rating ? `<span class="text-xs text-amber-300 font-semibold"><i class="fa-solid fa-star mr-0.5"></i>${p.rating}</span>` : ""}
+        </div>
+        <h3 class="text-base font-bold text-white leading-snug mt-1">${escapeHtml(p.name)}</h3>
+        <p class="text-xs text-slate-400 mb-2">${escapeHtml(p.address)}</p>
+        <p class="text-sm text-slate-300 line-clamp-3 leading-relaxed">${escapeHtml(p.description_vi)}</p>
+      </div>
+      <div class="pt-2 border-t border-slate-800 text-sm space-y-1.5">
+        <div class="flex flex-wrap justify-between gap-2">
+          <span class="text-slate-200"><i class="fa-regular fa-clock mr-1 text-slate-400"></i>${fmtOpen(p)}</span>
+          <span class="text-emerald-300 font-semibold">${fmtCost(p)}</span>
+        </div>
+        <div class="flex flex-wrap gap-x-4">
+          <button type="button" data-show-poi="${escapeHtml(p.id)}" class="text-cyan-300 hover:underline">Xem trên bản đồ</button>
+          <a href="${directionsUrl([[p.lat, p.lon]])}" target="_blank" rel="noopener" class="text-cyan-300 hover:underline">Chỉ đường</a>
+          ${p.source === "admin_created" ? `<button type="button" data-delete-poi="${escapeHtml(p.id)}" class="text-rose-400 hover:underline ml-auto">Xóa</button>` : ""}
+        </div>
+      </div>
+    </article>`;
+}
+
+async function deletePoi(poiId) {
+  const name = state.pois.find((p) => p.id === poiId)?.name || "địa điểm này";
+  if (!confirm(`Xóa “${name}”? Không thể hoàn tác.`)) return;
+  try {
+    const resp = await adminFetch(`/api/pois/${encodeURIComponent(poiId)}`, { method: "DELETE" });
+    if (!resp) return;
+    await readJson(resp);
+  } catch (err) {
+    showToast(`Chưa xóa được: ${describeError(err)}`, true);
+    return;
   }
-};
+  showToast(`Đã xóa “${name}”.`);
+  await refreshAfterPoiChange();
+}
+
+/* The map needs every place, while the list may be showing a filtered search */
+async function refreshAfterPoiChange() {
+  state.analyticsLoaded = false;
+  await Promise.all([loadPois(), loadAllPois(), checkHealth()]);
+}
+
+/* ---- "Add a place" form ---- */
+let addPoiMap = null;
+let addPoiMarker = null;
+
+function openAddPoiForm() {
+  openModal("modal-add-poi");
+  document.getElementById("add-poi-error").classList.add("hidden");
+  const form = document.getElementById("form-add-poi");
+  if (!addPoiMap) {
+    addPoiMap = L.map("add-poi-map").setView([21.0313, 105.852], 14);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "&copy; OpenStreetMap", maxZoom: 19 }).addTo(addPoiMap);
+    addPoiMap.on("click", ({ latlng }) => {
+      addPoiMarker = addPoiMarker || L.circleMarker(latlng, { radius: 9, color: "#ea580c", fillOpacity: 0.7 });
+      addPoiMarker.setLatLng(latlng).addTo(addPoiMap);
+      form.elements.lat.value = latlng.lat.toFixed(6);
+      form.elements.lon.value = latlng.lng.toFixed(6);
+      document.getElementById("add-poi-position").textContent = "Đã chọn, bấm chỗ khác để đổi";
+    });
+  }
+  setTimeout(() => addPoiMap.invalidateSize(), 50);
+}
+
+async function submitAddPoi(event) {
+  event.preventDefault();
+  const form = event.target;
+  const fd = new FormData(form);
+  const errorEl = document.getElementById("add-poi-error");
+  const showError = (text) => {
+    errorEl.textContent = text;
+    errorEl.classList.toggle("hidden", !text);
+  };
+  showError("");
+  if (!fd.get("lat")) {
+    showError("Hãy bấm vào bản đồ để chọn vị trí.");
+    return;
+  }
+  const toHour = (text) => {
+    const [h, m] = text.split(":").map(Number);
+    return h + m / 60;
+  };
+  const openHour = toHour(fd.get("open_time"));
+  let closeHour = toHour(fd.get("close_time"));
+  if (closeHour <= openHour) closeHour += 24; // closes after midnight
+  if (closeHour > 30) {
+    showError("Giờ đóng cửa muộn nhất là 06:00 sáng hôm sau. Hãy kiểm tra lại giờ mở và đóng.");
+    return;
+  }
+  const payload = {
+    name: fd.get("name"),
+    name_en: fd.get("name_en").trim() || fd.get("name"),
+    category: fd.get("category"),
+    address: fd.get("address").trim(), // the server adds the ward
+    lat: Number(fd.get("lat")),
+    lon: Number(fd.get("lon")),
+    open_hour: openHour,
+    close_hour: closeHour,
+    avg_cost_vnd: Number(fd.get("avg_cost_vnd")),
+    duration_min: Number(fd.get("duration_min")),
+    description_vi: fd.get("description_vi"),
+    description_en: fd.get("description_vi"),
+    is_night_economy: fd.get("is_night_economy") === "on",
+    indoor: fd.get("indoor") === "on",
+    tags: [fd.get("category"), categoryOf({ category: fd.get("category") }).label.toLowerCase()],
+  };
+  const submitBtn = form.querySelector('button[type="submit"]');
+  submitBtn.disabled = true;
+  try {
+    const resp = await adminFetch("/api/pois", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!resp) return;
+    await readJson(resp);
+  } catch (err) {
+    showError(`Chưa lưu được: ${describeError(err)}`);
+    return;
+  } finally {
+    submitBtn.disabled = false;
+  }
+  closeModal(document.getElementById("modal-add-poi"));
+  form.reset();
+  form.elements.lat.value = form.elements.lon.value = ""; // reset() does not clear hidden inputs
+  addPoiMarker?.remove();
+  document.getElementById("add-poi-position").textContent = "Bấm vào bản đồ để chọn";
+  showToast(`Đã thêm “${payload.name}”.`);
+  await refreshAfterPoiChange();
+}
 
 /* ================= VOICE CHAT ASSISTANT (SPEECH-TO-TEXT & TEXT-TO-SPEECH) ================= */
-window.speakText = function (plainText, langCode = "vi") {
+let voiceStatusTimer;
+function showVoiceStatus(message, hideAfterMs = 0) {
+  const bar = document.getElementById("voice-status-bar");
+  clearTimeout(voiceStatusTimer);
+  document.getElementById("voice-status-text").textContent = message;
+  bar.classList.remove("hidden");
+  bar.classList.add("flex");
+  if (hideAfterMs) voiceStatusTimer = setTimeout(hideVoiceStatus, hideAfterMs);
+}
+
+function hideVoiceStatus() {
+  clearTimeout(voiceStatusTimer);
+  const bar = document.getElementById("voice-status-bar");
+  bar.classList.add("hidden");
+  bar.classList.remove("flex");
+}
+
+/* Browsers load the voice list in the background, so it is often empty at first */
+function loadVoices() {
+  const synth = window.speechSynthesis;
+  const voices = synth.getVoices();
+  if (voices.length) return Promise.resolve(voices);
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      synth.removeEventListener("voiceschanged", finish);
+      resolve(synth.getVoices());
+    };
+    const timer = setTimeout(finish, 3000);
+    synth.addEventListener("voiceschanged", finish);
+  });
+}
+
+/* Chrome silently stops utterances longer than about 15 seconds, so read a few sentences at a time */
+function splitForSpeech(text, maxLength = 180) {
+  const chunks = [];
+  // Punctuation inside "19:00" or "35.000" is not a sentence end
+  for (const sentence of text.split(/(?<=[.!?:;]\s)/)) {
+    for (let rest = sentence; rest; ) {
+      let cut = rest.length;
+      if (cut > maxLength) cut = rest.lastIndexOf(" ", maxLength) + 1 || maxLength;
+      const piece = rest.slice(0, cut);
+      rest = rest.slice(cut);
+      const last = chunks.length - 1;
+      if (last >= 0 && chunks[last].length + piece.length <= maxLength) chunks[last] += piece;
+      else chunks.push(piece);
+    }
+  }
+  return chunks.map((c) => c.trim()).filter(Boolean);
+}
+
+let speechRunId = 0;
+window.speakText = async function (plainText, langCode = "vi") {
   if (!("speechSynthesis" in window)) {
-    alert("Trình duyệt không hỗ trợ đọc giọng nói (Web Speech Synthesis).");
+    showVoiceStatus("Trình duyệt không hỗ trợ đọc giọng nói.", 5000);
     return;
   }
   window.speechSynthesis.cancel();
-  const utter = new SpeechSynthesisUtterance(stripMarkdownForSpeech(plainText));
-  const targetLang = langCode === "en" ? "en-US" : "vi-VN";
-  utter.lang = targetLang;
-  utter.rate = 1.03;
-
-  const voices = window.speechSynthesis.getVoices();
-  const matchedVoice =
-    voices.find((v) => v.lang.toLowerCase().startsWith(langCode.toLowerCase())) ||
-    voices.find((v) => v.lang.toLowerCase().includes(langCode.toLowerCase()));
-  if (matchedVoice) {
-    utter.voice = matchedVoice;
+  const runId = ++speechRunId;
+  const voices = await loadVoices();
+  if (runId !== speechRunId) return; // stopped, or another answer is being read
+  const voice = bestVoice(voices, langCode);
+  const otherVoice = bestVoice(voices, langCode === "vi" ? "en" : "vi");
+  if (!voice) {
+    // Another language's voice would read this text as gibberish
+    showVoiceStatus(
+      langCode === "vi"
+        ? "Máy này chưa có giọng đọc tiếng Việt. Hãy mở trang bằng Microsoft Edge, hoặc cài giọng tiếng Việt trong Windows."
+        : "No English voice is installed on this device.",
+      9000
+    );
+    return;
   }
-  window.speechSynthesis.speak(utter);
+  const pieces = speechSegments(plainText, langCode, Boolean(otherVoice)).flatMap((segment) =>
+    splitForSpeech(segment.text).map((text) => ({ text, voice: segment.lang === langCode ? voice : otherVoice }))
+  );
+  for (const piece of pieces) {
+    const utter = new SpeechSynthesisUtterance(piece.text);
+    utter.voice = piece.voice;
+    utter.lang = piece.voice.lang;
+    utter.rate = 0.95; // a little slower than normal: names and numbers stay clear
+    utter.onerror = (event) => {
+      if (["canceled", "interrupted"].includes(event.error) || runId !== speechRunId) return;
+      window.stopSpeaking();
+      showVoiceStatus(
+        event.error === "not-allowed"
+          ? "Trình duyệt chặn tự động đọc. Hãy bấm nút Nghe ở câu trả lời."
+          : `Không đọc được câu trả lời (${event.error}).`,
+        6000
+      );
+    };
+    window.speechSynthesis.speak(utter);
+  }
 };
 
 window.stopSpeaking = function () {
+  speechRunId += 1;
   if ("speechSynthesis" in window) {
     window.speechSynthesis.cancel();
   }
@@ -906,26 +1287,31 @@ window.stopSpeaking = function () {
 function initVoiceRecognition() {
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   const micBtn = document.getElementById("btn-voice-mic");
-  const statusBar = document.getElementById("voice-status-bar");
-  const statusText = document.getElementById("voice-status-text");
+  const recognitionErrors = {
+    "not-allowed": "Micro đang bị chặn. Hãy bấm biểu tượng ổ khóa cạnh địa chỉ trang và cho phép Micro.",
+    "service-not-allowed": "Trình duyệt này không cho phép nhận diện giọng nói. Hãy dùng Chrome hoặc Edge.",
+    "audio-capture": "Không tìm thấy micro. Hãy kiểm tra micro đã cắm và được chọn trong Windows.",
+    "no-speech": "Không nghe thấy gì. Hãy bấm Nói rồi nói gần micro hơn.",
+    network: "Không kết nối được dịch vụ nhận diện giọng nói. Hãy kiểm tra mạng hoặc dùng Chrome/Edge.",
+  };
 
   if (!SpeechRec) {
     micBtn.addEventListener("click", () => {
-      alert("Trình duyệt này không hỗ trợ nhận diện giọng nói (hãy dùng Chrome hoặc Microsoft Edge).");
+      showVoiceStatus("Trình duyệt này không nhận diện được giọng nói. Hãy dùng Chrome hoặc Edge.", 8000);
     });
     return;
   }
 
   const rec = new SpeechRec();
+  let failed = false;
   rec.continuous = false;
   rec.interimResults = true;
 
   rec.onstart = () => {
     state.isRecording = true;
     micBtn.classList.add("mic-recording");
-    statusBar.classList.remove("hidden");
-    statusBar.classList.add("flex");
-    statusText.textContent = "Đang lắng nghe bạn nói... Hãy nói yêu cầu du lịch đêm của bạn!";
+    failed = false;
+    showVoiceStatus("Đang nghe, bạn hãy nói câu hỏi...");
   };
 
   rec.onresult = (event) => {
@@ -934,34 +1320,29 @@ function initVoiceRecognition() {
       transcript += event.results[i][0].transcript;
     }
     document.getElementById("chat-input").value = transcript;
-    statusText.textContent = `Đang nghe: "${transcript}"`;
+    showVoiceStatus(`Đang nghe: "${transcript}"`);
     if (event.results[event.results.length - 1].isFinal && transcript.trim().length > 1) {
       setTimeout(() => {
         const msg = document.getElementById("chat-input").value.trim();
         if (msg) {
           document.getElementById("chat-input").value = "";
-          sendChatMessage(msg);
+          sendChatMessage(msg, { spoken: true });
         }
       }, 250);
     }
   };
 
   rec.onerror = (event) => {
-    statusText.textContent = `Lỗi micro: ${event.error}`;
-    setTimeout(() => {
-      statusBar.classList.add("hidden");
-      statusBar.classList.remove("flex");
-    }, 2000);
+    if (event.error === "aborted") return;
+    failed = true;
+    showVoiceStatus(recognitionErrors[event.error] || `Lỗi micro: ${event.error}`, 8000);
   };
 
   rec.onend = () => {
     state.isRecording = false;
     micBtn.classList.remove("mic-recording");
-    statusBar.classList.add("hidden");
-    statusBar.classList.remove("flex");
+    if (!failed) hideVoiceStatus(); // "end" also follows an error, whose message must stay readable
   };
-
-  state.recognition = rec;
 
   micBtn.addEventListener("click", () => {
     if (state.isRecording) {
@@ -969,105 +1350,190 @@ function initVoiceRecognition() {
     } else {
       window.stopSpeaking();
       rec.lang = document.getElementById("voice-lang-select").value || "vi-VN";
-      rec.start();
+      try {
+        rec.start();
+      } catch {
+        // Already starting (double click): the running session continues
+      }
     }
   });
 
   document.getElementById("btn-stop-voice").addEventListener("click", () => {
     if (state.isRecording) rec.stop();
+    else hideVoiceStatus();
   });
 }
 
-async function sendChatMessage(message) {
-  const box = document.getElementById("chat-messages");
-  box.innerHTML += `
-    <div class="flex justify-end">
-      <div class="rounded-2xl bg-amber-500/20 border border-amber-400/40 px-4 py-2.5 max-w-[80%] text-xs sm:text-sm text-amber-100">
-        ${escapeHtml(message)}
-      </div>
-    </div>
-  `;
-  box.scrollTop = box.scrollHeight;
+const CHAT_EXAMPLES = [
+  "Sau 0h đi ăn gì dưới 50k?",
+  "Tối nay ăn ở đâu ngon quanh Hoàn Kiếm?",
+  "Trời mưa thì ngồi cà phê nghe nhạc ở đâu?",
+  "Late-night street food under 50k",
+];
 
-  const loadingId = `chat-load-${Date.now()}`;
-  box.innerHTML += `
-    <div id="${loadingId}" class="glass-sub rounded-2xl p-3 max-w-[70%] text-xs text-slate-400">
-      <i class="fa-solid fa-spinner fa-spin mr-1.5 text-amber-400"></i>Đang lọc ngữ cảnh & truy xuất không gian vector Contrastive Learning...
+function startChat() {
+  state.chatHistory = [];
+  state.chatRunId += 1; // an answer still on its way belongs to the previous conversation
+  window.stopSpeaking();
+  document.getElementById("chat-messages").innerHTML = `
+    <div class="glass-sub rounded-2xl p-4 text-sm text-slate-200 leading-relaxed">
+      <p>Chào bạn! Bạn muốn ăn gì, uống gì hay đi đâu tối nay? Cứ kèm giờ, khu vực hoặc số tiền nếu có. Bạn có thể hỏi tiếp, ví dụ “còn chỗ nào rẻ hơn không?”.</p>
+      <div class="flex flex-wrap gap-2 mt-3">
+        ${CHAT_EXAMPLES.map((q) => `<button type="button" data-chat-example class="preset-btn">${escapeHtml(q)}</button>`).join("")}
+      </div>
+    </div>`;
+}
+
+function chatPlaceCard(item, lang) {
+  const p = item.poi;
+  const vi = lang === "vi";
+  const closed = item.open_in_window === false ? `<span class="text-amber-300">${vi ? "Đóng cửa giờ bạn hỏi" : "Closed at that time"}</span>` : "";
+  return `
+    <div class="rounded-xl bg-slate-900/70 border border-slate-700/80 p-3">
+      <div class="font-bold text-white leading-snug">${escapeHtml(vi ? p.name : p.name_en || p.name)}</div>
+      <div class="text-xs text-slate-400">${escapeHtml(p.address)}</div>
+      <div class="flex flex-wrap gap-x-3 text-[13px] mt-1">
+        <span class="text-slate-200">${p.close_hour - p.open_hour >= 24 && !vi ? "Open 24 hours" : fmtOpen(p)}</span>
+        <span class="text-emerald-300 font-semibold">${p.avg_cost_vnd || vi ? fmtCost(p) : "Free"}</span>${closed}
+      </div>
+      <div class="flex flex-wrap gap-x-4 text-[13px] mt-1.5">
+        <button type="button" data-show-poi="${escapeHtml(p.id)}" class="text-cyan-300 hover:underline">${vi ? "Xem trên bản đồ" : "Show on map"}</button>
+        <a href="${directionsUrl([[p.lat, p.lon]])}" target="_blank" rel="noopener" class="text-cyan-300 hover:underline">${vi ? "Chỉ đường" : "Directions"}</a>
+      </div>
+    </div>`;
+}
+
+/* Fill the planner with what the assistant understood from the question */
+function planFromChat(ctx) {
+  const nearest = (id, hour) => {
+    const values = [...document.getElementById(id).options].map((o) => o.value);
+    return values.reduce((a, b) => (Math.abs(b - hour) < Math.abs(a - hour) ? b : a));
+  };
+  const stops = 4;
+  const limit = ctx.strict_max_cost_vnd;
+  // A small amount is a price per place, a large one is for the whole evening
+  const budget = limit === null ? ctx.budget_vnd : limit >= 200000 ? limit : limit * stops;
+  fillPlanner({
+    query: ctx.query_text.slice(0, 500),
+    start: nearest("input-start", ctx.start_hour),
+    end: nearest("input-end", ctx.end_hour),
+    budget: Math.min(1500000, Math.max(50000, budget)),
+    stops,
+    transport: document.getElementById("input-transport").value,
+    weather: ctx.weather,
+    companion: ctx.companion,
+    district: ctx.preferred_district,
+    cats: ctx.strict_categories ? ctx.preferred_categories : [],
+    nightOnly: false,
+  });
+  switchTab("planner");
+  runOptimization({ scroll: true });
+}
+
+async function sendChatMessage(message, { spoken = false } = {}) {
+  const box = document.getElementById("chat-messages");
+  const runId = state.chatRunId;
+  // insertAdjacentHTML (unlike innerHTML +=) keeps listeners on the earlier messages
+  box.insertAdjacentHTML("beforeend", `
+    <div class="flex justify-end">
+      <div class="rounded-2xl bg-amber-500/20 border border-amber-400/40 px-4 py-2.5 max-w-[85%] text-sm text-amber-100">${escapeHtml(message)}</div>
     </div>
-  `;
+    <div class="glass-sub rounded-2xl p-3 w-fit text-sm text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-1.5 text-amber-400"></i>Đang tìm...</div>
+  `);
+  const loading = box.lastElementChild;
   box.scrollTop = box.scrollHeight;
 
   try {
-    const resp = await fetch("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message }),
-    });
-    const data = await resp.json();
-    document.getElementById(loadingId)?.remove();
+    if (message.trim().length < 2) throw new Error("Câu hỏi quá ngắn, hãy viết rõ hơn điều bạn muốn tìm.");
+    const data = await readJson(
+      await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message, history: state.chatHistory.slice(-12) }),
+      })
+    );
+    if (runId !== state.chatRunId) return;
+    loading.remove();
 
-    const safeSpeechText = stripMarkdownForSpeech(data.reply).replace(/'/g, "\\'").replace(/"/g, "&quot;");
     const lang = data.language || "vi";
+    const vi = lang === "vi";
+    const places = data.retrieved_pois;
+    state.chatHistory.push(
+      { role: "user", content: message },
+      { role: "assistant", content: data.reply, poi_ids: places.map((item) => item.poi.id) }
+    );
 
-    box.innerHTML += `
-      <div class="glass-sub rounded-2xl p-4 max-w-[92%] text-xs sm:text-sm text-slate-200 leading-relaxed">
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-          <span class="font-bold text-amber-300">🤖 Hanoi Night-Tourism AI</span>
-          <div class="flex items-center gap-1.5">
-            <button type="button" onclick="speakText('${safeSpeechText}', '${lang}')" class="text-[11px] px-2.5 py-0.5 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 hover:bg-amber-500/30">
-              <i class="fa-solid fa-volume-high mr-1"></i>Nghe
-            </button>
-            <button type="button" onclick="stopSpeaking()" class="text-[11px] px-2 py-0.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white" title="Dừng đọc">
-              <i class="fa-solid fa-stop"></i>
-            </button>
-            <span class="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-cyan-300">${escapeHtml(data.mode)}</span>
-          </div>
+    box.insertAdjacentHTML("beforeend", `
+      <div class="glass-sub rounded-2xl p-4 text-sm text-slate-200 leading-relaxed">
+        <div>${simpleMarkdown(data.intro)}</div>
+        ${places.length ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">${places.map((item) => chatPlaceCard(item, lang)).join("")}</div>` : ""}
+        <div class="flex flex-wrap gap-2 mt-3">
+          ${places.length ? `<button type="button" data-chat-action="plan" class="btn-soft"><i class="fa-solid fa-route mr-1.5"></i>${vi ? "Lập lịch trình từ câu hỏi này" : "Plan an evening from this"}</button>` : ""}
+          <button type="button" data-chat-action="speak" class="btn-ghost"><i class="fa-solid fa-volume-high mr-1.5"></i>${vi ? "Nghe" : "Listen"}</button>
+          <button type="button" data-chat-action="stop" class="btn-ghost" title="Dừng đọc" aria-label="Dừng đọc"><i class="fa-solid fa-stop"></i></button>
         </div>
-        <div>${simpleMarkdown(data.reply)}</div>
       </div>
-    `;
-    box.scrollTop = box.scrollHeight;
+    `);
+    const bubble = box.lastElementChild;
+    const on = (action, handler) => bubble.querySelector(`[data-chat-action="${action}"]`)?.addEventListener("click", handler);
+    on("speak", () => window.speakText(data.reply, lang));
+    on("stop", window.stopSpeaking);
+    on("plan", () => planFromChat(data.parsed_context));
+    // Long answers: show their beginning, not their end
+    box.scrollTop = bubble.offsetTop - box.offsetTop - 60;
 
-    if (document.getElementById("toggle-auto-tts")?.checked) {
-      window.speakText(data.reply, lang);
-    }
+    if (spoken || document.getElementById("toggle-auto-tts").checked) window.speakText(data.reply, lang);
   } catch (err) {
-    document.getElementById(loadingId)?.remove();
-    box.innerHTML += `<div class="text-xs text-rose-400">Lỗi kết nối trợ lý AI: ${escapeHtml(err.message)}</div>`;
+    if (runId !== state.chatRunId) return;
+    loading.remove();
+    box.insertAdjacentHTML(
+      "beforeend",
+      `<div class="text-sm text-rose-300">Trợ lý chưa trả lời được: ${escapeHtml(describeError(err))}</div>`
+    );
+    box.scrollTop = box.scrollHeight;
   }
 }
 
 /* ================= ANALYTICS DASHBOARD ================= */
 async function loadAnalytics() {
   if (state.analyticsLoaded) return;
-  const resp = await fetch("/api/metrics");
-  const data = await resp.json();
+  let data;
+  try {
+    data = await readJson(await fetch("/api/metrics"));
+  } catch (err) {
+    document.getElementById("analytics-kpis").innerHTML =
+      `<p class="text-sm text-rose-400">Không tải được số liệu: ${escapeHtml(describeError(err))}</p>`;
+    return;
+  }
   const ev = data.model_evaluation || {};
   const bench = ev.benchmark_comparison || {};
   const cl = bench.two_tower_contrastive_learning || {};
   const arch = ev.architecture || {};
+  const independent = ev.independent_benchmark || {};
+  const assistant = independent.results?.full_assistant || {};
+  const keywordOnly = independent.results?.tfidf_content_baseline || {};
   const stats = data.dataset_stats || {};
 
   document.getElementById("analytics-kpis").innerHTML = `
     <div class="glass-card rounded-2xl p-4">
-      <div class="text-xs text-slate-400">NDCG@10 (Contrastive Learning)</div>
-      <div class="text-2xl font-extrabold text-amber-400 mt-1">${((cl.ndcg_at_10 || 0) * 100).toFixed(1)}%</div>
-      <div class="text-[11px] text-emerald-400 mt-1">MRR: ${((cl.mrr || 0) * 100).toFixed(1)}% | Recall@10: ${((cl.recall_at_10 || 0) * 100).toFixed(1)}%</div>
+      <div class="text-xs text-slate-400">Trợ lý gợi ý trúng ý câu hỏi</div>
+      <div class="text-2xl font-extrabold text-amber-400 mt-1">${((assistant.hit_at_4 || 0) * 100).toFixed(1)}%</div>
+      <div class="text-[11px] text-emerald-400 mt-1">${independent.queries || 0} câu hỏi viết tay • chỉ so từ khóa: ${((keywordOnly.hit_at_4 || 0) * 100).toFixed(1)}%</div>
     </div>
     <div class="glass-card rounded-2xl p-4">
-      <div class="text-xs text-slate-400">Thỏa mãn Ràng buộc Giờ & Giá @5</div>
+      <div class="text-xs text-slate-400">Gợi ý đúng giờ và đúng giá (top 5)</div>
       <div class="text-2xl font-extrabold text-emerald-400 mt-1">${((cl.constraint_satisfaction_at_5 || 0) * 100).toFixed(1)}%</div>
-      <div class="text-[11px] text-slate-400 mt-1">Nhờ Hard-Negative Mining</div>
+      <div class="text-[11px] text-slate-400 mt-1">NDCG@10: ${((cl.ndcg_at_10 || 0) * 100).toFixed(1)}% trên câu hỏi mô phỏng</div>
     </div>
     <div class="glass-card rounded-2xl p-4">
-      <div class="text-xs text-slate-400">Zero-Shot Cold-Start Hit@10</div>
+      <div class="text-xs text-slate-400">Tìm được địa điểm mới (Cold-Start Hit@10)</div>
       <div class="text-2xl font-extrabold text-cyan-400 mt-1">${((cl.cold_start_hit_at_10 || 0) * 100).toFixed(1)}%</div>
       <div class="text-[11px] text-slate-400 mt-1">Trên ${(ev.dataset_summary?.cold_start_poi_ids || []).length} điểm mới chưa từng huấn luyện</div>
     </div>
     <div class="glass-card rounded-2xl p-4">
-      <div class="text-xs text-slate-400">Quy mô Dữ liệu & Kiến trúc</div>
-      <div class="text-2xl font-extrabold text-violet-300 mt-1">${stats.total_pois || 0} POIs</div>
-      <div class="text-[11px] text-slate-400 mt-1">${stats.night_economy_pois || 0} điểm Kinh tế đêm • ${((arch.trainable_parameters || 0) / 1000).toFixed(0)}K params</div>
+      <div class="text-xs text-slate-400">Dữ liệu và mô hình</div>
+      <div class="text-2xl font-extrabold text-violet-300 mt-1">${stats.total_pois || 0} địa điểm</div>
+      <div class="text-[11px] text-slate-400 mt-1">${stats.night_economy_pois || 0} nơi hoạt động buổi tối • ${((arch.trainable_parameters || 0) / 1000).toFixed(0)}K tham số</div>
     </div>
   `;
 
@@ -1164,15 +1630,15 @@ async function loadAnalytics() {
     options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "right" } } },
   });
 
-  const byDist = stats.by_district || {};
+  const byWard = Object.fromEntries(Object.entries(stats.by_ward || {}).sort((a, b) => b[1] - a[1]).slice(0, 12));
   state.charts.district = new Chart(document.getElementById("chart-district"), {
     type: "bar",
     data: {
-      labels: Object.keys(byDist),
+      labels: Object.keys(byWard).map((w) => w.replace(/^Phường /, "")),
       datasets: [
         {
           label: "Số điểm du lịch & kinh tế đêm",
-          data: Object.values(byDist),
+          data: Object.values(byWard),
           backgroundColor: "rgba(167, 139, 250, 0.85)",
           borderRadius: 6,
         },
@@ -1185,167 +1651,148 @@ async function loadAnalytics() {
 }
 
 /* ================= EVENT LISTENERS & BOOTSTRAP ================= */
-function applyPreset(key) {
-  const p = PRESETS[key];
-  if (!p) return;
-  document.getElementById("input-query").value = p.query;
-  document.getElementById("input-start").value = p.start;
-  document.getElementById("input-end").value = p.end;
-  document.getElementById("input-budget").value = p.budget;
-  document.getElementById("budget-label").textContent = fmtVnd(p.budget);
-  document.getElementById("input-stops").value = p.stops;
-  document.getElementById("stops-label").textContent = `${p.stops} điểm`;
-  document.getElementById("input-transport").value = p.transport;
-  document.getElementById("input-weather").value = p.weather;
-  document.getElementById("input-companion").value = p.companion;
-  document.getElementById("input-district").value = p.district;
+function fillPlanner(p) {
+  const values = {
+    "input-query": p.query,
+    "input-start": p.start,
+    "input-end": p.end,
+    "input-budget": p.budget,
+    "input-stops": p.stops,
+    "input-transport": p.transport,
+    "input-weather": p.weather,
+    "input-companion": p.companion,
+    "input-district": p.district,
+  };
+  Object.entries(values).forEach(([id, value]) => { document.getElementById(id).value = value; });
+  const area = document.getElementById("input-district");
+  if (area.selectedIndex < 0) area.value = "all"; // a ward without places
   document.getElementById("input-night-only").checked = p.nightOnly;
-
   document.querySelectorAll("#category-chips .chip-btn").forEach((btn) => {
     btn.classList.toggle("selected", p.cats.includes(btn.dataset.cat));
   });
-  runOptimization();
+  refreshPlannerUi();
+}
+
+function switchTab(name) {
+  document.querySelectorAll(".nav-tab").forEach((tab) => {
+    const active = tab.dataset.tab === name;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-selected", String(active));
+  });
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("hidden", p.id !== `tab-${name}`));
+  if (name === "planner") setTimeout(() => state.map.invalidateSize(), 150);
+  if (name === "analytics") loadAnalytics();
 }
 
 async function checkHealth() {
+  const pill = document.getElementById("health-pill");
   try {
-    const resp = await fetch("/api/health");
-    const h = await resp.json();
-    document.getElementById("health-pill").innerHTML =
-      `<span class="w-2 h-2 rounded-full bg-emerald-400"></span><span>AI Ready • ${h.total_pois} POIs • τ=${h.temperature}</span>`;
-  } catch (_e) {
-    document.getElementById("health-pill").innerHTML =
-      `<span class="w-2 h-2 rounded-full bg-rose-400"></span><span>Mất kết nối API</span>`;
+    const h = await readJson(await fetch("/api/health"));
+    pill.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span><span>${h.total_pois} địa điểm</span>`;
+  } catch {
+    pill.innerHTML = '<span class="w-2 h-2 rounded-full bg-rose-400"></span><span>Mất kết nối</span>';
   }
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
+  const byId = (id) => document.getElementById(id);
   initMap();
   initVoiceRecognition();
+  startChat();
+  state.startLabel = byId("start-address-input").value;
 
-  // Tabs
   document.querySelectorAll(".nav-tab").forEach((tab) => {
     tab.addEventListener("click", () => {
-      document.querySelectorAll(".nav-tab").forEach((t) => t.classList.remove("active"));
-      tab.classList.add("active");
-      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
-      const target = tab.dataset.tab;
-      document.getElementById(`tab-${target}`).classList.remove("hidden");
-      if (target === "planner" && state.map) setTimeout(() => state.map.invalidateSize(), 150);
-      if (target === "analytics") loadAnalytics();
+      switchTab(tab.dataset.tab);
+      window.scrollTo({ top: 0 });
     });
   });
+  document.addEventListener("click", (e) => {
+    const target = e.target.closest("[data-show-poi], [data-delete-poi], [data-close-modal], [data-chat-example]");
+    if (!target) return;
+    if (target.dataset.showPoi) showOnMap(target.dataset.showPoi);
+    else if (target.dataset.deletePoi) deletePoi(target.dataset.deletePoi);
+    else if ("closeModal" in target.dataset) closeModal(target.closest(".modal"));
+    else sendChatMessage(target.textContent.trim());
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    const open = [...document.querySelectorAll(".modal:not(.hidden)")].pop();
+    if (open) closeModal(open);
+  });
 
-  // Start Location controls: GPS, Address Search, Pick on Map
-  document.getElementById("btn-gps-start").addEventListener("click", () => requestBrowserGeolocation(false));
-  document.getElementById("btn-search-start").addEventListener("click", searchStartAddress);
-  document.getElementById("start-address-input").addEventListener("keydown", (e) => {
+  // Start location
+  byId("btn-gps-start").addEventListener("click", requestBrowserGeolocation);
+  byId("btn-search-start").addEventListener("click", () => searchStartAddress());
+  byId("start-address-input").addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
       searchStartAddress();
     }
   });
-  document.getElementById("btn-pick-map-start").addEventListener("click", () => {
+  byId("btn-pick-map-start").addEventListener("click", () => {
     state.pickingMapStart = true;
-    document.getElementById("hanoi-map").classList.add("picking-location");
-    document.getElementById("start-location-status").innerHTML =
-      `<span class="text-amber-300 font-semibold">🎯 Hãy click trực tiếp vào một vị trí bất kỳ trên bản đồ bên phải để chọn điểm xuất phát!</span>`;
+    byId("hanoi-map").classList.add("picking-location");
+    byId("hanoi-map").scrollIntoView({ behavior: "smooth", block: "center" });
+    byId("start-location-status").innerHTML = '<span class="text-amber-300">Bấm vào chỗ bạn xuất phát trên bản đồ.</span>';
   });
 
-  // Sliders
-  document.getElementById("input-budget").addEventListener("input", (e) => {
-    document.getElementById("budget-label").textContent = fmtVnd(e.target.value);
+  // Planner
+  byId("planner-form").addEventListener("input", refreshPlannerUi);
+  byId("planner-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    // An address that was typed but not searched yet must not be ignored silently
+    const address = byId("start-address-input");
+    const typed = address.value.trim();
+    if (!typed) address.value = state.startLabel;
+    else if (typed !== state.startLabel && !(await searchStartAddress({ optimize: false }))) {
+      showToast("Không tìm thấy điểm xuất phát, nên chưa lập lịch trình.", true);
+      address.focus();
+      return;
+    }
+    runOptimization({ scroll: true });
   });
-  document.getElementById("input-stops").addEventListener("input", (e) => {
-    document.getElementById("stops-label").textContent = `${e.target.value} điểm`;
-  });
-
-  // Category chips
   document.querySelectorAll("#category-chips .chip-btn").forEach((btn) => {
-    btn.addEventListener("click", () => btn.classList.toggle("selected"));
+    btn.addEventListener("click", () => {
+      btn.classList.toggle("selected");
+      refreshPlannerUi();
+    });
   });
-
-  // Presets
-  document.querySelectorAll(".preset-btn").forEach((btn) => {
-    btn.addEventListener("click", () => applyPreset(btn.dataset.preset));
+  document.querySelectorAll(".preset-btn[data-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      fillPlanner(PRESETS[btn.dataset.preset]);
+      runOptimization({ scroll: true });
+    });
   });
-
-  // Optimize button & map toggles
-  document.getElementById("btn-optimize").addEventListener("click", runOptimization);
-  document.getElementById("btn-toggle-map-style").addEventListener("click", () => setMapTiles(!state.darkTiles));
-  document.getElementById("btn-toggle-baseline").addEventListener("click", () => {
+  byId("btn-refresh-plan").addEventListener("click", () => runOptimization({ scroll: true }));
+  byId("btn-copy-plan").addEventListener("click", copyItinerary);
+  byId("btn-toggle-map-style").addEventListener("click", () => setMapTiles(!state.darkTiles));
+  byId("btn-toggle-baseline").addEventListener("click", (e) => {
     state.showBaselineRoute = !state.showBaselineRoute;
+    e.currentTarget.setAttribute("aria-pressed", String(state.showBaselineRoute));
     if (state.lastOptimize) renderRoutesOnMap(state.lastOptimize);
   });
 
-  // POI filters
+  // Places
+  const debouncedLoadPois = debounce(loadPois, 250);
   ["poi-search", "poi-filter-cat", "poi-filter-dist", "poi-filter-night"].forEach((id) => {
-    document.getElementById(id).addEventListener("input", loadPois);
-    document.getElementById(id).addEventListener("change", loadPois);
+    // "input" fires for text, selects and checkboxes alike
+    byId(id).addEventListener("input", debouncedLoadPois);
   });
-
-  // Add POI Modal
-  const modal = document.getElementById("modal-add-poi");
-  const openModal = () => { modal.classList.remove("hidden"); modal.classList.add("flex"); };
-  const closeModal = () => { modal.classList.add("hidden"); modal.classList.remove("flex"); };
-  document.getElementById("btn-open-add-poi").addEventListener("click", openModal);
-  document.getElementById("btn-close-modal").addEventListener("click", closeModal);
-  document.getElementById("btn-cancel-modal").addEventListener("click", closeModal);
-
-  document.getElementById("form-add-poi").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    const payload = {
-      name: fd.get("name"),
-      name_en: fd.get("name_en") || fd.get("name"),
-      category: fd.get("category"),
-      district: fd.get("district"),
-      address: `${fd.get("district")}, Hà Nội`,
-      lat: Number(fd.get("lat")),
-      lon: Number(fd.get("lon")),
-      open_hour: Number(fd.get("open_hour")),
-      close_hour: Number(fd.get("close_hour")),
-      avg_cost_vnd: Number(fd.get("avg_cost_vnd")),
-      duration_min: Number(fd.get("duration_min")),
-      description_vi: fd.get("description_vi"),
-      description_en: fd.get("description_vi"),
-      is_night_economy: fd.get("is_night_economy") === "on",
-      indoor: fd.get("indoor") === "on",
-      tags: [fd.get("category"), "sự kiện mới", "kinh tế đêm"],
-    };
-    const resp = await fetch("/api/pois", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (resp.ok) {
-      closeModal();
-      e.target.reset();
-      state.analyticsLoaded = false;
-      await loadPois();
-      await checkHealth();
-    } else {
-      const err = await resp.json();
-      alert(err.detail || "Không thể thêm điểm đến");
-    }
-  });
+  byId("btn-more-pois").addEventListener("click", showMorePois);
+  byId("btn-open-add-poi").addEventListener("click", openAddPoiForm);
+  byId("form-add-poi").addEventListener("submit", submitAddPoi);
 
   // Chat
-  document.getElementById("chat-form").addEventListener("submit", (e) => {
+  byId("btn-new-chat").addEventListener("click", startChat);
+  byId("chat-form").addEventListener("submit", (e) => {
     e.preventDefault();
-    const input = document.getElementById("chat-input");
-    const msg = input.value.trim();
+    const msg = byId("chat-input").value.trim();
     if (!msg) return;
-    input.value = "";
+    byId("chat-input").value = "";
     sendChatMessage(msg);
   });
-  document.querySelectorAll(".chat-quick").forEach((btn) => {
-    btn.addEventListener("click", () => sendChatMessage(btn.textContent.trim()));
-  });
 
-  // Initial load & prompt browser geolocation permission automatically
-  await checkHealth();
-  await loadPois();
-  await runOptimization();
-  requestBrowserGeolocation(true);
+  refreshPlannerUi();
+  await Promise.all([checkHealth(), loadAllPois(), loadPois(), runOptimization()]);
 });

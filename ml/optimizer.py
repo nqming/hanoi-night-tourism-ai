@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Tuple
 
 DEFAULT_START_LAT = 21.0313
 DEFAULT_START_LON = 105.8520
@@ -49,15 +49,14 @@ def estimate_travel(lat1: float, lon1: float, lat2: float, lon2: float, mode: st
 
 def format_hour(h: float) -> str:
     """Format fractional hour (including >=24.0 next-day hours) into HH:MM (+1)."""
-    next_day = h >= 24.0
-    h_mod = h % 24.0
-    hh = int(h_mod)
-    mm = int(round((h_mod - hh) * 60))
-    if mm == 60:
-        hh = (hh + 1) % 24
-        mm = 0
-    suffix = " (+1)" if next_day else ""
-    return f"{hh:02d}:{mm:02d}{suffix}"
+    total_min = int(round(h * 60))  # round first so 23.999 becomes 00:00 of the NEXT day
+    suffix = " (+1)" if total_min >= 24 * 60 else ""
+    return f"{total_min // 60 % 24:02d}:{total_min % 60:02d}{suffix}"
+
+
+def _score(entry: Dict[str, Any]) -> float:
+    """Ranking score of a candidate (cosine similarity plus rule-based adjustments)."""
+    return entry.get("score", entry["cosine_similarity"])
 
 
 def effective_open_window(poi: Dict[str, Any], tour_start: float, tour_end: float) -> Tuple[float, float]:
@@ -117,7 +116,7 @@ def simulate_sequence(
             service_start = arrival
 
         departure = service_start + duration_h
-        if departure > close_h + 0.05 or departure > end_hour + 0.15:
+        if departure > min(close_h, end_hour) + 1e-6:
             return None
 
         total_cost += cost
@@ -144,6 +143,7 @@ def simulate_sequence(
                 "travel_from_prev_min": travel_min,
                 "wait_min": round(wait_min, 1),
                 "cosine_similarity": ai_sim,
+                "score": _score(entry),
                 "match_percent": match_pct,
                 "reasons": entry.get("reasons", []),
             }
@@ -153,7 +153,8 @@ def simulate_sequence(
         cur_time = departure
 
     total_span_min = max(1.0, (cur_time - start_hour) * 60.0)
-    night_stops = sum(1 for s in stops_detail if s["poi"].get("is_night_economy") or s["departure_hour"] >= 18.5)
+    # Stops actually visited in the evening, not merely venues that also open at night
+    night_stops = sum(1 for s in stops_detail if s["departure_hour"] > 18.0)
     categories = [s["poi"]["category"] for s in stops_detail]
     unique_cats = len(set(categories))
 
@@ -225,22 +226,34 @@ def _backtracking_penalty(
     return penalty
 
 
+# Large enough to outweigh the fixed gains of an extra stop, so a stop of another kind is only
+# added when it matches the user's own words very well
+UNWANTED_STOP_PENALTY = 0.9
+
+
 def _objective_score(
     sim_res: Dict[str, Any],
     start_lat: float,
     start_lon: float,
     start_hour: float,
     prefer_night: bool = True,
+    wanted: FrozenSet[str] = frozenset(),
 ) -> float:
-    """Multi-objective utility balancing AI relevance, diversity, night coverage, and non-backtracking routing."""
+    """Multi-objective utility balancing AI relevance, diversity, night coverage, and non-backtracking routing.
+
+    `wanted` holds the kinds of places the user chose (empty: no preference). Variety only counts
+    within them; otherwise asking for food alone would still give one stop of every kind.
+    """
     stops = sim_res["stops"]
     summary = sim_res["summary"]
     if not stops:
         return -1e9
 
-    ai_sum = sum(max(0.05, s["cosine_similarity"] + 0.35) for s in stops)
-    diversity_bonus = 0.45 * summary["category_diversity"]
-    repeat_penalty = sum(
+    ai_sum = sum(max(0.05, s["score"] + 0.35) for s in stops)
+    categories = [s["poi"]["category"] for s in stops]
+    diversity_bonus = 0.45 * len({c for c in categories if not wanted or c in wanted})
+    unwanted_penalty = UNWANTED_STOP_PENALTY * sum(bool(wanted) and c not in wanted for c in categories)
+    repeat_penalty = 0.0 if len(wanted) == 1 else sum(
         0.35
         for i in range(1, len(stops))
         if stops[i]["poi"]["category"] == stops[i - 1]["poi"]["category"]
@@ -262,6 +275,7 @@ def _objective_score(
         + night_bonus
         + first_stop_bonus
         - repeat_penalty
+        - unwanted_penalty
         - dist_penalty
         - wait_penalty
         - bt_penalty
@@ -277,6 +291,7 @@ def _optimize_stop_ordering(
     budget_vnd: int,
     transport_mode: str,
     prefer_night: bool,
+    wanted: FrozenSet[str] = frozenset(),
 ) -> Optional[Tuple[float, List[Dict[str, Any]], Dict[str, Any]]]:
     """Find the best feasible permutation of `seq` that minimizes distance and eliminates backtracking."""
     n = len(seq)
@@ -290,7 +305,7 @@ def _optimize_stop_ordering(
                 cand_seq, start_lat, start_lon, start_hour, end_hour, budget_vnd, transport_mode
             )
             if sim is not None:
-                sc = _objective_score(sim, start_lat, start_lon, start_hour, prefer_night=prefer_night)
+                sc = _objective_score(sim, start_lat, start_lon, start_hour, prefer_night=prefer_night, wanted=wanted)
                 if best is None or sc > best[0]:
                     best = (sc, cand_seq, sim)
         return best
@@ -305,7 +320,7 @@ def _optimize_stop_ordering(
             s_seq, start_lat, start_lon, start_hour, end_hour, budget_vnd, transport_mode
         )
         if sim is not None:
-            sc = _objective_score(sim, start_lat, start_lon, start_hour, prefer_night=prefer_night)
+            sc = _objective_score(sim, start_lat, start_lon, start_hour, prefer_night=prefer_night, wanted=wanted)
             if best is None or sc > best[0]:
                 best = (sc, s_seq, sim)
 
@@ -331,7 +346,7 @@ def _optimize_stop_ordering(
                     )
                     if sim is not None:
                         sc = _objective_score(
-                            sim, start_lat, start_lon, start_hour, prefer_night=prefer_night
+                            sim, start_lat, start_lon, start_hour, prefer_night=prefer_night, wanted=wanted
                         )
                         if sc > best_sc + 1e-4:
                             best_sc, best_seq, best_sim = sc, cand_seq, sim
@@ -354,8 +369,8 @@ def _build_naive_baseline(
     in popularity order without spatial proximity clustering or Contrastive Learning personalization.
     """
     popular = sorted(
-        all_pois,
-        key=lambda p: (p.get("rating", 4.0), p.get("review_count", 0)),
+        [p for p in all_pois if p.get("suggest") is not False],
+        key=lambda p: (p.get("rating") or 0.0, p.get("review_count") or 0),
         reverse=True,
     )
 
@@ -366,7 +381,7 @@ def _build_naive_baseline(
     spent = 0
 
     for p in popular:
-        if len(chosen) >= max(2, target_stops):
+        if len(chosen) >= target_stops:
             break
         if p["id"] in chosen_ids:
             continue
@@ -381,7 +396,7 @@ def _build_naive_baseline(
         service_start = max(arrival, open_h)
         if (service_start - arrival) * 60.0 > 75.0:
             continue
-        if service_start + dur_h > close_h + 0.05 or service_start + dur_h > end_hour + 0.15:
+        if service_start + dur_h > min(close_h, end_hour) + 1e-6:
             continue
 
         rec_entry = score_lookup.get(
@@ -440,20 +455,43 @@ def optimize_itinerary(
     start_lon: float = DEFAULT_START_LON,
     weather: str = "clear",
     beam_width: int = 20,
+    preferred_categories: Iterable[str] = (),
 ) -> Dict[str, Any]:
     """Solve Day-to-Night TOPTW using Beam Search + Exact Permutation Anti-Backtracking Refinement."""
     prefer_night = end_hour >= 20.0
     max_stops = max(1, min(8, int(max_stops)))
+    wanted = frozenset(preferred_categories)
+    # Mix kinds of places, but leave room for the wanted ones when only one or two kinds were chosen
+    max_per_category = max(2, math.ceil(max_stops / len(wanted))) if wanted else 2
 
+    # Keep only candidates that are reachable, open and affordable as a first stop or later in the
+    # window BEFORE cutting to the top 28; otherwise well-ranked but closed venues can fill the
+    # whole pool and leave no itinerary even though feasible venues exist.
     pool: List[Dict[str, Any]] = []
-    for item in ranked_candidates[:36]:
+    for item in ranked_candidates:
+        poi = item["poi"]
+        open_h, close_h = effective_open_window(poi, start_hour, end_hour)
+        latest_departure = min(close_h, end_hour)
+        if max(start_hour, open_h) + float(poi["duration_min"]) / 60.0 > latest_departure:
+            continue
+        if int(poi["avg_cost_vnd"]) > budget_vnd:
+            continue
         entry = dict(item)
-        if weather == "rainy" and not entry["poi"].get("indoor", False):
-            entry["cosine_similarity"] = round(entry["cosine_similarity"] - 0.35, 4)
+        if weather == "rainy" and not poi.get("indoor", False):
+            entry["score"] = round(_score(entry) - 0.35, 4)
             entry["match_percent"] = round(max(10.0, entry["match_percent"] - 20.0), 1)
         pool.append(entry)
-    pool.sort(key=lambda x: x["cosine_similarity"], reverse=True)
-    pool = pool[:28]
+    pool.sort(key=_score, reverse=True)
+    singles = {
+        e["poi"]["id"]
+        for e in pool
+        if simulate_sequence([e], start_lat, start_lon, start_hour, end_hour, budget_vnd, transport_mode)
+    }
+    # Always reserve room for venues that can start the route
+    openers = [e for e in pool if e["poi"]["id"] in singles][:14]
+    opener_ids = {e["poi"]["id"] for e in openers}
+    pool = openers + [e for e in pool if e["poi"]["id"] not in opener_ids][: 28 - len(openers)]
+    pool.sort(key=_score, reverse=True)
 
     score_lookup = {item["poi"]["id"]: item for item in ranked_candidates}
 
@@ -465,7 +503,7 @@ def optimize_itinerary(
             [cand], start_lat, start_lon, start_hour, end_hour, budget_vnd, transport_mode
         )
         if sim is not None:
-            sc = _objective_score(sim, start_lat, start_lon, start_hour, prefer_night=prefer_night)
+            sc = _objective_score(sim, start_lat, start_lon, start_hour, prefer_night=prefer_night, wanted=wanted)
             beam.append((sc, [cand], sim))
 
     beam.sort(key=lambda x: x[0], reverse=True)
@@ -488,7 +526,7 @@ def optimize_itinerary(
                 pid = cand["poi"]["id"]
                 if pid in used_ids:
                     continue
-                if cat_counts.get(cand["poi"]["category"], 0) >= 2:
+                if cat_counts.get(cand["poi"]["category"], 0) >= max_per_category:
                     continue
 
                 new_seq = seq + [cand]
@@ -515,7 +553,7 @@ def optimize_itinerary(
                     if sim is not None:
                         seen_sets.add(set_sig)
                         sc = _objective_score(
-                            sim, start_lat, start_lon, start_hour, prefer_night=prefer_night
+                            sim, start_lat, start_lon, start_hour, prefer_night=prefer_night, wanted=wanted
                         )
                         next_beam.append((sc, candidate_order, sim))
                         break
@@ -540,6 +578,7 @@ def optimize_itinerary(
             budget_vnd,
             transport_mode,
             prefer_night,
+            wanted,
         )
         if refined is not None:
             if best_overall is None or refined[0] > best_overall[0]:
@@ -577,7 +616,8 @@ def optimize_itinerary(
         end_hour=end_hour,
         budget_vnd=budget_vnd,
         transport_mode=transport_mode,
-        target_stops=max(2, optimized["summary"]["stop_count"]),
+        # Same number of stops, so distance and travel time are compared like for like
+        target_stops=optimized["summary"]["stop_count"],
     )
 
     opt_s = optimized["summary"]

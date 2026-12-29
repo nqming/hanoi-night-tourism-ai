@@ -1,7 +1,7 @@
 """End-to-end training & benchmark evaluation for Two-Tower Contrastive Learning.
 
 Compares:
-1. Popularity Baseline (rating-based ranking)
+1. Popularity Baseline (rating-based ranking; places without reviews rank last)
 2. Content-Based Baseline (raw bilingual TF-IDF cosine similarity)
 3. Two-Tower Contrastive Learning (PyTorch Dual-Encoder with InfoNCE + Hard Negatives)
 
@@ -68,10 +68,10 @@ def _evaluate_rankings(
         top5_ids = [pois[idx]["id"] for idx in ranked_indices[:5]]
         top10_ids = [pois[idx]["id"] for idx in ranked_indices[:10]]
 
-        # Recall@K (fraction of relevant items captured in top-K)
+        # Recall@K (relevant items captured in top-K, out of the most that could fit)
         denom = max(1, min(len(relevant), 5))
         rec5.append(len(relevant.intersection(top5_ids)) / denom)
-        rec10.append(len(relevant.intersection(top10_ids)) / max(1, len(relevant)))
+        rec10.append(len(relevant.intersection(top10_ids)) / max(1, min(len(relevant), 10)))
 
         # MRR
         rr = 0.0
@@ -129,7 +129,7 @@ def evaluate_cold_start(
             for rank, idx in enumerate(ranked[:10], start=1)
             if pois[idx]["id"] in cold_rel
         )
-        idcg = sum(1.0 / math.log2(r + 1) for r in range(1, len(cold_rel) + 1))
+        idcg = sum(1.0 / math.log2(r + 1) for r in range(1, min(10, len(cold_rel)) + 1))
         cold_ndcg.append(dcg / idcg if idcg > 0 else 0.0)
 
     if not cold_hits_10:
@@ -155,7 +155,7 @@ def train_model(
     print(f"[Train] Running Two-Tower Contrastive Learning on device={device}")
 
     with POIS_PATH.open("r", encoding="utf-8") as f:
-        pois: List[Dict[str, Any]] = json.load(f)
+        pois: List[Dict[str, Any]] = [p for p in json.load(f) if p.get("suggest") is not False]
     with PAIRS_PATH.open("r", encoding="utf-8") as f:
         dataset = json.load(f)
 
@@ -276,7 +276,7 @@ def train_model(
 
     # Baseline 1: Popularity (rating + log review_count)
     pop_scores_1d = np.array(
-        [p["rating"] + 0.05 * math.log1p(p.get("review_count", 100)) for p in pois],
+        [(p.get("rating") or 0.0) + 0.05 * math.log1p(p.get("review_count") or 0) for p in pois],
         dtype=np.float32,
     )
     pop_matrix = np.tile(pop_scores_1d, (len(test_samples), 1))
@@ -340,3 +340,7 @@ def train_model(
 
 if __name__ == "__main__":
     train_model()
+
+    from ml.evaluate_independent import run_and_save
+
+    run_and_save()

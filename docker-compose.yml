@@ -8,7 +8,14 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      # Optional: chat answers written by Claude; the built-in answers are used when empty
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - CLAUDE_MODEL=${CLAUDE_MODEL:-}
+      - CLAUDE_DAILY_LIMIT=${CLAUDE_DAILY_LIMIT:-}
+      # Required to add/edit/delete POIs; admin endpoints stay disabled when empty
+      - ADMIN_API_KEY=${ADMIN_API_KEY:-}
+      # Optional Postgres; when empty, changes are saved in the mounted data folder below
+      - DATABASE_URL=${DATABASE_URL:-}
     volumes:
       # Persist Admin CRUD changes made to Hanoi POI database
       - ./data/processed:/app/data/processed

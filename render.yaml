@@ -12,3 +12,14 @@ services:
     envVars:
       - key: PYTHONUNBUFFERED
         value: "1"
+      - key: ADMIN_API_KEY
+        generateValue: true
+      # Postgres connection string. Without it, places added by the admin are lost whenever the
+      # free instance restarts. Render asks for the value; it is not stored in this file.
+      - key: DATABASE_URL
+        sync: false
+      # Optional: chat answers written by Claude, at most CLAUDE_DAILY_LIMIT a day
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: CLAUDE_DAILY_LIMIT
+        value: "200"
