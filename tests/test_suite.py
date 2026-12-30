@@ -37,6 +37,7 @@ for _name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE", 
 
 import backend.main as backend_main
 import backend.reports as backend_reports
+from backend.protection import RateLimit
 import data.crawl_hanoi_pois as crawler
 from backend.main import app
 from backend.storage import DEFAULT_POIS_PATH, POIStorage, PostgresPOIStorage, StorageWriteError, apply_changes
@@ -51,6 +52,15 @@ from ml.rag_assistant import categories_from_text, parse_context_from_message
 
 ADMIN_KEY = "test-admin-key"
 ADMIN_HEADERS = {"X-Admin-Key": ADMIN_KEY}
+
+
+def setUpModule() -> None:
+    """These tests make more calls than one visitor may; test_cases.py checks the limits themselves."""
+    for limit in (backend_main.ai_limit, backend_main.admin_limit):
+        limit.reset()
+        raised = mock.patch.multiple(limit, per_visitor=10**9, total=10**9)
+        raised.start()
+        unittest.addModuleCleanup(raised.stop)
 
 
 def _asgi_request(method: str, url: str, **kwargs) -> httpx.Response:
@@ -752,7 +762,7 @@ class TestAdminEndpoints(unittest.TestCase):
         reports = mock.patch.multiple(
             backend_main,
             reports=backend_reports.ReportStorage(Path(tmp.name) / "reports.json"),
-            report_limit=backend_reports.RateLimit(per_visitor=3, total=5, seconds=600),
+            report_limit=RateLimit(per_visitor=3, total=5, seconds=600),
         )
         reports.start()
         self.addCleanup(reports.stop)
@@ -766,14 +776,15 @@ class TestAdminEndpoints(unittest.TestCase):
     def test_visitor_reports_reach_only_the_admin(self) -> None:
         def report(visitor: str = "1.1.1.1", **body) -> int:
             body = {"poi_id": "curated_001", "kind": "hours", "note": " nghỉ thứ Hai ", **body}
-            return _asgi_request("POST", "/api/reports", json=body, headers={"X-Forwarded-For": visitor}).status_code
+            return _asgi_request("POST", "/api/reports", json=body, headers={"CF-Connecting-IP": visitor}).status_code
 
         for bad, status in (({"poi_id": "nope"}, 404), ({"kind": "spam"}, 422), ({"note": "x" * 301}, 422)):
             with self.subTest(bad=bad):
                 self.assertEqual(report(**bad), status)
         before = backend_main.storage.get("curated_001")
-        self.assertEqual([report() for _ in range(4)], [201, 201, 201, 429])
-        self.assertEqual(report("2.2.2.2", kind="closed", note=""), 201)
+        with mock.patch.dict(os.environ, {"RENDER": "true"}):  # only there the header tells who is asking
+            self.assertEqual([report() for _ in range(4)], [201, 201, 201, 429])
+            self.assertEqual(report("2.2.2.2", kind="closed", note=""), 201)
         self.assertEqual(backend_main.storage.get("curated_001"), before)
 
         for method, url in (("GET", "/api/reports"), ("DELETE", "/api/reports/1")):

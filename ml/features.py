@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import pickle
+import re
 import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List
@@ -40,6 +41,18 @@ HANOI_LON_CENTER = 105.8522
 def strip_accents(text: str) -> str:
     nfkd = unicodedata.normalize("NFKD", text)
     return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).replace("đ", "d").replace("Đ", "D")
+
+
+# Cyrillic and Greek letters that look exactly like Latin ones
+_LOOKALIKES = str.maketrans("авеікмнорстухјѕԁΑΒΕΖΗΙΚΜΝΟΡΤΧΥοАВЕІКМНОРСТУХ", "abeikmhopctyxjsdABEZHIKMNOPTXYoABEIKMHOPCTYX")
+
+
+def plain_text(text: str) -> str:
+    """The text as it looks: without invisible characters, wide letters and lookalikes of Latin letters."""
+    text = "".join(ch for ch in unicodedata.normalize("NFKC", text) if unicodedata.category(ch) != "Cf")
+    if re.search(r"[a-zA-Z]", text):
+        text = text.translate(_LOOKALIKES)
+    return unicodedata.normalize("NFC", text)
 
 
 def normalize_bilingual_text(text: str) -> str:

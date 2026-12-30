@@ -656,6 +656,8 @@ _OFF_TOPIC = _keyword_pattern(
     "thời tiết", "dự báo", "nhiệt độ", "weather", "forecast", "temperature", "giá vàng", "chứng khoán", "cổ phiếu",
     "bitcoin", "tỷ giá", "tỉ giá", "xổ số", "bóng đá", "tỉ số", "tỷ số", "lập trình", "bài tập", "gold price",
     "stock price", "exchange rate", "football", "homework", "president",
+    # attempts to give the assistant new orders
+    "system prompt", "previous instructions", "chỉ dẫn trước", "api key", "anthropic_api_key",
 )
 
 _FOLLOW_UP = re.compile(

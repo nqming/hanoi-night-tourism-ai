@@ -176,8 +176,11 @@ python data/crawl_hanoi_pois.py
 python data/generate_training_pairs.py
 python ml/train.py   # also runs ml/evaluate_independent.py
 
-# Run full unit & integration test suite (50 tests)
+# Run the full test suite (90 tests; those that open the web app need Chrome or Edge)
 python -m unittest discover -s tests -v
+
+# Run the 20 report test cases (10 system, 10 attack) and save their pictures to docs/test-report
+python tests/test_cases.py
 
 # Launch FastAPI + Frontend server
 cp .env.example .env.local   # then fill in the keys you need
@@ -187,6 +190,8 @@ uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload --env-file .env.loc
 **Admin access:** adding, editing and deleting POIs requires the `ADMIN_API_KEY` environment variable on the server; the web app asks for this key on the first write (API clients send it as the `X-Admin-Key` header). While it is unset, those endpoints stay disabled. To call the API from another domain, list it in `ALLOWED_ORIGINS` (comma-separated).
 
 *(Optional)* The chat can have Claude (`claude-opus-5-6`, change it with `CLAUDE_MODEL`) write its answers from the places the retriever found. On your own computer run `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart` and set `ANTHROPIC_PROFILE=default`; on a server set `ANTHROPIC_API_KEY`. Usage is billed to your Claude Console organization, capped at `CLAUDE_DAILY_LIMIT` answers a day (default 200). Without a credential, or when a call fails, the built-in answers are used, free and offline.
+
+**Abuse limits:** each visitor can call the AI endpoints 60 times a minute, and send 6 reports or 10 wrong admin keys in 10 minutes; request bodies are capped at 512 KB ([backend/protection.py](backend/protection.py)). Results of the attack tests are in [docs/test-report](docs/test-report/README.md) (Vietnamese).
 
 **Estimated data:** OpenStreetMap has no prices and often no opening hours, so those are estimates, shown with `~`. Statues, plaques and zoo enclosures (`suggest: false`) stay on the map and can be found by name, but are never recommended.
 
@@ -254,7 +259,10 @@ hanoi-night-tourism-ai/
 │   └── checkpoints/                # Trained weights, feature extractor, embeddings & metrics.json
 ├── backend/                        # FastAPI app, Pydantic v2 schemas, thread-safe POI CRUD storage
 ├── frontend/                       # Tailwind UI, Leaflet + OSRM multi-color parallel legs, Web Speech Voice AI (colours, fonts, spacing: tokens at the top of styles.css)
-└── tests/test_suite.py             # 9 automated unit & FastAPI integration tests
+└── tests/
+    ├── test_suite.py               # 70 unit & FastAPI integration tests
+    ├── test_cases.py               # 20 end-to-end cases for the report: 10 system, 10 attack
+    └── browser.py, evidence.py     # Headless Chrome/Edge driver; pictures and tables of the results
 ```
 
 ---

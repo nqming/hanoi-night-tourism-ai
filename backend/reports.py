@@ -9,10 +9,8 @@ from __future__ import annotations
 import datetime as dt
 import json
 import threading
-import time
-from collections import deque
 from pathlib import Path
-from typing import Any, Deque, Dict, List
+from typing import Any, Dict, List
 
 from backend.storage import ROOT_DIR, PostgresPOIStorage, StorageWriteError
 
@@ -110,22 +108,3 @@ class PostgresReportStorage(ReportStorage):
 
     def resolve(self, report_id: int) -> bool:
         return bool(self._run("DELETE FROM poi_reports WHERE id = %s RETURNING id", (report_id,)))
-
-
-class RateLimit:
-    """At most `per_visitor` events per visitor and `total` altogether within `seconds`."""
-
-    def __init__(self, per_visitor: int, total: int, seconds: float):
-        self.per_visitor, self.total, self.seconds = per_visitor, total, seconds
-        self._events: Deque[tuple] = deque()
-        self._lock = threading.Lock()
-
-    def allow(self, visitor: str) -> bool:
-        now = time.monotonic()
-        with self._lock:
-            while self._events and now - self._events[0][0] > self.seconds:
-                self._events.popleft()
-            if len(self._events) >= self.total or sum(v == visitor for _, v in self._events) >= self.per_visitor:
-                return False
-            self._events.append((now, visitor))
-            return True

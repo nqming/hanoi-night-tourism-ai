@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -34,7 +35,8 @@ from backend.schemas import (
     ReportCreate,
     StopOptionsRequest,
 )
-from backend.reports import PostgresReportStorage, RateLimit, ReportStorage, TooManyReports
+from backend.protection import Protection, RateLimit, invalid_request, visitor_of
+from backend.reports import PostgresReportStorage, ReportStorage, TooManyReports
 from backend.storage import PostgresPOIStorage, StorageWriteError, create_storage
 from data.opening_days import holiday_on, on_date, open_on, same_hours_text, tour_day, week_of, with_week
 from data.wards import in_area, place_fields
@@ -69,10 +71,15 @@ if ALLOWED_ORIGINS:
         allow_headers=["Content-Type", "X-Admin-Key"],
     )
 
+app.add_middleware(Protection)
+app.add_exception_handler(RequestValidationError, invalid_request)
+
 # Initialize stateful services
 storage = create_storage()
 reports = PostgresReportStorage(storage) if isinstance(storage, PostgresPOIStorage) else ReportStorage()
 report_limit = RateLimit(per_visitor=6, total=100, seconds=600)
+ai_limit = RateLimit(per_visitor=60, total=300, seconds=60)  # every answer takes real computing time
+admin_limit = RateLimit(per_visitor=10, total=1000, seconds=600)  # wrong keys only
 recommender = ContrastiveRecommender()
 # The saved .npz only reflects the data at training time; re-encode so that POIs edited or
 # added since then are not ranked with stale vectors after a restart.
@@ -89,7 +96,16 @@ def storage_write_failed(_request: Request, exc: StorageWriteError) -> JSONRespo
     )
 
 
-def require_admin(x_admin_key: Optional[str] = Header(default=None)) -> None:
+def limit_ai_use(request: Request) -> None:
+    if not ai_limit.allow(visitor_of(request)):
+        raise HTTPException(
+            status_code=429,
+            detail="Bạn gửi quá nhiều yêu cầu, hãy đợi một phút rồi thử lại.",
+            headers={"Retry-After": "60"},
+        )
+
+
+def require_admin(request: Request, x_admin_key: Optional[str] = Header(default=None)) -> None:
     """Guard write endpoints. Fails closed when ADMIN_API_KEY is not configured."""
     expected = os.getenv("ADMIN_API_KEY", "").strip()
     if not expected:
@@ -97,7 +113,12 @@ def require_admin(x_admin_key: Optional[str] = Header(default=None)) -> None:
             status_code=503,
             detail="Chức năng quản trị đang tắt. Hãy đặt biến môi trường ADMIN_API_KEY trên máy chủ.",
         )
+    visitor = visitor_of(request)
+    if admin_limit.reached(visitor):  # before looking at the key: a right guess must not stand out
+        raise HTTPException(status_code=429, detail="Nhập sai khóa quá nhiều lần, hãy thử lại sau 10 phút.")
     if not x_admin_key or not secrets.compare_digest(x_admin_key.encode(), expected.encode()):
+        if x_admin_key:
+            admin_limit.allow(visitor)
         raise HTTPException(status_code=401, detail="Khóa quản trị không đúng hoặc bị thiếu.")
 
 
@@ -232,7 +253,7 @@ def delete_poi(poi_id: str) -> Dict[str, Any]:
     return {"message": "Đã xóa điểm đến khỏi hệ thống.", "deleted_id": poi_id}
 
 
-@app.post("/api/recommend", tags=["AI Contrastive Recommendation"])
+@app.post("/api/recommend", tags=["AI Contrastive Recommendation"], dependencies=[Depends(limit_ai_use)])
 def recommend_pois(req: RecommendRequest) -> Dict[str, Any]:
     if req.end_hour <= req.start_hour:
         raise HTTPException(status_code=400, detail="Giờ kết thúc phải lớn hơn giờ bắt đầu.")
@@ -295,7 +316,7 @@ def with_day_notes(req: OptimizeItineraryRequest, plan: Dict[str, Any], pois: Li
     }
 
 
-@app.post("/api/optimize-itinerary", tags=["TOPTW Itinerary Optimization"])
+@app.post("/api/optimize-itinerary", tags=["TOPTW Itinerary Optimization"], dependencies=[Depends(limit_ai_use)])
 def optimize_trip(req: OptimizeItineraryRequest) -> Dict[str, Any]:
     if req.end_hour <= req.start_hour:
         raise HTTPException(status_code=400, detail="Giờ kết thúc phải lớn hơn giờ bắt đầu.")
@@ -351,7 +372,7 @@ def optimize_trip(req: OptimizeItineraryRequest) -> Dict[str, Any]:
     return with_day_notes(req, {**solve(pois), "district_relaxed": True}, everywhere)
 
 
-@app.post("/api/stop-options", tags=["TOPTW Itinerary Optimization"])
+@app.post("/api/stop-options", tags=["TOPTW Itinerary Optimization"], dependencies=[Depends(limit_ai_use)])
 def list_stop_options(req: StopOptionsRequest) -> Dict[str, Any]:
     """Places that can take the place of a stop, or be added, without breaking the itinerary."""
     if req.end_hour <= req.start_hour:
@@ -376,7 +397,7 @@ def list_stop_options(req: StopOptionsRequest) -> Dict[str, Any]:
     return {"options": options}
 
 
-@app.post("/api/chat", tags=["Bilingual RAG AI Assistant"])
+@app.post("/api/chat", tags=["Bilingual RAG AI Assistant"], dependencies=[Depends(limit_ai_use)])
 def chat_assistant(req: ChatRequest) -> Dict[str, Any]:
     pois = storage.list_all()
     history = [turn.model_dump() for turn in req.history]
@@ -387,10 +408,7 @@ def chat_assistant(req: ChatRequest) -> Dict[str, Any]:
 def create_report(payload: ReportCreate, request: Request) -> Dict[str, Any]:
     if not storage.get(payload.poi_id):
         raise HTTPException(status_code=404, detail="Không tìm thấy địa điểm.")
-    # Behind a proxy such as Render's the visitor is the first address; it is only kept in memory
-    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-    visitor = forwarded or (request.client.host if request.client else "")
-    if not report_limit.allow(visitor):
+    if not report_limit.allow(visitor_of(request)):
         raise HTTPException(status_code=429, detail="Bạn đã gửi nhiều báo cáo, hãy thử lại sau ít phút.")
     try:
         reports.add(payload.poi_id, payload.kind, payload.note)

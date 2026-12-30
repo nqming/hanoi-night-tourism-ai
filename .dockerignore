@@ -10,4 +10,5 @@ venv
 .env*
 *.log
 data/processed/poi_reports.json
+docs
 README.md

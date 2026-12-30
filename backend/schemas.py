@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Annotated, List, Literal, Optional
+from typing import Annotated, Any, List, Literal, Optional
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
 from data.opening_days import parse_week
+from ml.features import plain_text
 
 CategoryType = Literal[
     "heritage_night",
@@ -40,7 +41,20 @@ WeeklyHours = Annotated[
 ]
 
 
-class POICreate(BaseModel):
+VisitorText = Annotated[str, AfterValidator(plain_text)]
+
+
+class RequestModel(BaseModel):
+    @field_validator("*")
+    @classmethod
+    def no_null_character(cls, value: Any) -> Any:
+        """PostgreSQL cannot store it, and no keyboard types it."""
+        if any("\x00" in text for text in (value if isinstance(value, list) else [value]) if isinstance(text, str)):
+            raise ValueError("null characters are not allowed")
+        return value
+
+
+class POICreate(RequestModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     name: str = Field(..., min_length=2, max_length=200)
@@ -65,7 +79,7 @@ class POICreate(BaseModel):
     description_en: str = Field(default="Hanoi night tourism destination.", max_length=1500)
 
 
-class POIUpdate(BaseModel):
+class POIUpdate(RequestModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     name: Optional[str] = Field(default=None, min_length=2, max_length=200)
@@ -87,8 +101,8 @@ class POIUpdate(BaseModel):
     description_en: Optional[str] = Field(default=None, max_length=1500)
 
 
-class RecommendRequest(BaseModel):
-    query_text: str = Field(
+class RecommendRequest(RequestModel):
+    query_text: VisitorText = Field(
         default="khám phá tour đêm di tích văn hóa và ẩm thực phố cổ Hà Nội",
         max_length=500,
     )
@@ -107,8 +121,8 @@ class RecommendRequest(BaseModel):
     date: VisitDate = None
 
 
-class OptimizeItineraryRequest(BaseModel):
-    query_text: str = Field(
+class OptimizeItineraryRequest(RequestModel):
+    query_text: VisitorText = Field(
         default="trải nghiệm di sản đêm, ẩm thực đường phố và không gian văn hóa Hà Nội",
         max_length=500,
     )
@@ -138,7 +152,7 @@ class StopOptionsRequest(OptimizeItineraryRequest):
     replace_id: Optional[str] = Field(default=None, description="The stop to replace; empty to add one more")
 
 
-class ReportCreate(BaseModel):
+class ReportCreate(RequestModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     poi_id: str = Field(..., min_length=1, max_length=80)
@@ -146,15 +160,15 @@ class ReportCreate(BaseModel):
     note: str = Field(default="", max_length=300)
 
 
-class ChatTurn(BaseModel):
+class ChatTurn(RequestModel):
     role: Literal["user", "assistant"]
     content: str = Field(..., min_length=1, max_length=6000)
     poi_ids: List[str] = Field(default_factory=list, max_length=10)  # places shown with an answer
 
 
-class ChatRequest(BaseModel):
+class ChatRequest(RequestModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    message: str = Field(..., min_length=2, max_length=800)
+    message: VisitorText = Field(..., min_length=2, max_length=800)
     lang: Optional[Literal["vi", "en"]] = None
     history: List[ChatTurn] = Field(default_factory=list, max_length=20)  # oldest first

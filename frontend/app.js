@@ -320,7 +320,7 @@ async function adminFetch(url, options = {}) {
   while (key) {
     const resp = await fetch(url, { ...options, headers: { ...options.headers, "X-Admin-Key": key } });
     if (resp.status !== 401) {
-      if (resp.status !== 503) sessionStorage.setItem("adminKey", key);
+      if (![429, 503].includes(resp.status)) sessionStorage.setItem("adminKey", key);
       return resp;
     }
     sessionStorage.removeItem("adminKey");
@@ -2194,7 +2194,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     e.preventDefault();
     const msg = byId("chat-input").value.trim();
     if (!msg) return;
-    byId("chat-input").value = "";
+    e.target.reset(); // also forgets that the field was used, so the empty field is not marked as wrong
     sendChatMessage(msg);
   });
 

@@ -180,8 +180,11 @@ python data/crawl_hanoi_pois.py
 python data/generate_training_pairs.py
 python ml/train.py   # tự chạy luôn ml/evaluate_independent.py
 
-# Chạy bộ kiểm thử tự động (50 test cases)
+# Chạy bộ kiểm thử tự động (90 bài; cần Chrome hoặc Edge cho các bài mở trang web)
 python -m unittest discover -s tests -v
+
+# Chạy riêng 20 test case (10 kiểm thử hệ thống, 10 tấn công) và chụp bằng chứng vào docs/test-report
+python tests/test_cases.py
 
 # Khởi chạy FastAPI + Web App
 cp .env.example .env.local   # rồi điền các khóa bạn cần
@@ -191,6 +194,8 @@ uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload --env-file .env.loc
 **Quyền quản trị:** thêm, sửa, xóa điểm đến cần biến môi trường `ADMIN_API_KEY` trên máy chủ; giao diện web sẽ hỏi khóa này ở lần ghi đầu tiên (gọi API trực tiếp thì gửi qua header `X-Admin-Key`). Khi chưa đặt, các endpoint này bị tắt. Muốn gọi API từ tên miền khác, khai báo trong `ALLOWED_ORIGINS` (phân tách bằng dấu phẩy).
 
 *(Tùy chọn)* Trợ lý có thể nhờ Claude (`claude-opus-5-6`, đổi bằng `CLAUDE_MODEL`) viết câu trả lời từ các địa điểm đã tìm được. Trên máy cá nhân, chạy `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart` rồi đặt `ANTHROPIC_PROFILE=default`; trên server thì đặt `ANTHROPIC_API_KEY`. Chi phí tính vào tổ chức Claude Console của bạn, tối đa `CLAUDE_DAILY_LIMIT` câu trả lời mỗi ngày (mặc định 200). Khi chưa cấu hình hoặc gọi lỗi, trợ lý dùng câu trả lời có sẵn, miễn phí và không cần mạng.
+
+**Chống lạm dụng:** mỗi người gọi các API AI tối đa 60 lần mỗi phút, gửi 6 báo cáo và nhập sai khóa quản trị 10 lần trong 10 phút; gói gửi lên không quá 512 KB ([backend/protection.py](backend/protection.py)). Kết quả thử tấn công ở [docs/test-report](docs/test-report/README.md).
 
 **Dữ liệu ước tính:** OpenStreetMap không có giá và thường thiếu giờ mở cửa, nên các số này là ước tính, giao diện hiện dấu `~`. Tượng, bia tưởng niệm và chuồng thú (`suggest: false`) vẫn có trên bản đồ và tìm được theo tên, nhưng không bao giờ được tự động gợi ý.
 
