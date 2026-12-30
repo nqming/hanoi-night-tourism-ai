@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/PyTorch-Two--Tower%20Contrastive-EE4C2C?style=flat&logo=pytorch&logoColor=white" alt="PyTorch" />
   <img src="https://img.shields.io/badge/FastAPI-0.115+-009688?style=flat&logo=fastapi&logoColor=white" alt="FastAPI" />
   <img src="https://img.shields.io/badge/Docker-Ready-2496ED?style=flat&logo=docker&logoColor=white" alt="Docker" />
-  <img src="https://img.shields.io/badge/Dataset-255%20Hanoi%20POIs-F59E0B?style=flat" alt="255 POIs" />
+  <img src="https://img.shields.io/badge/Dataset-486%20Hanoi%20POIs-F59E0B?style=flat" alt="486 POIs" />
   <img src="https://img.shields.io/badge/License-MIT-10B981?style=flat" alt="MIT License" />
 </p>
 
@@ -52,10 +52,16 @@ Thay vì các danh sách gợi ý tĩnh hay tìm kiếm từ khóa rời rạc, 
 | :--- | :--- |
 | 🧠 **Two-Tower Contrastive Learning** | Kiến trúc Residual Dual-Encoder bằng PyTorch chiếu truy vấn song ngữ + ngữ cảnh (giờ, ngân sách, thời tiết) và đặc trưng điểm đến vào không gian L2-normalized. Hỗ trợ **Zero-Shot Cold-Start** cho sự kiện đêm mới thêm vào. |
 | 🧭 **Bộ giải TOPTW Chống Quay Đầu** | Beam Search đa mục tiêu + duyệt hoán vị chính xác ($k!$) & 2-Opt. Tuân thủ nghiêm ngặt giờ mở cửa qua nửa đêm (`00:00–05:00`), ngân sách, thời tiết (ưu tiên trong nhà khi trời mưa) và thứ tự khoảng cách từ điểm xuất phát. |
-| 🎨 **Định tuyến Đa màu Tách làn Song song** | Mỗi chặng (`S → #1`, `#1 → #2`, ...) hiển thị bằng một màu riêng biệt theo tuyến phố thực tế qua **OSRM**. Các chặng đi chung phố nằm song song cạnh nhau, cách đều ở mọi mức phóng to. Chặng dưới 300 m và phố đi bộ dùng tuyến đi bộ; nét chấm là đoạn phải đi bộ. |
+| 🎨 **Định tuyến Đa màu Tách làn Song song** | Mỗi chặng (`S → #1`, `#1 → #2`, ...) hiển thị bằng một màu riêng biệt theo tuyến phố thực tế qua **OSRM**, và chuyển sang **BRouter** hoặc **Valhalla** khi OSRM chậm hoặc không kết nối được. Đường đã tải được nhớ trong trình duyệt, và mỗi lúc chỉ gửi tối đa hai yêu cầu. Các chặng đi chung phố nằm song song cạnh nhau, cách đều ở mọi mức phóng to. Chặng dưới 300 m và phố đi bộ dùng tuyến đi bộ; nét chấm là đoạn phải đi bộ. |
 | 📍 **Điểm xuất phát Linh hoạt** | Hỗ trợ **Định vị GPS trình duyệt** (kèm giải mã địa chỉ Nominatim), **tự nhập địa chỉ bất kỳ tại Hà Nội**, và **chấm trực tiếp / kéo thả điểm `S`** trên bản đồ. |
 | 🎙️ **Trợ lý ảo RAG & Giọng nói Song ngữ** | Truy xuất ngữ nghĩa trực tiếp từ không gian vector Contrastive Learning với bộ lọc chặt theo ý định (VD: *"Sau 0h đêm đi ăn gì với tài chính 50k?"* → chỉ trả về quán ăn `night_food` mở sau `00:00 (+1)` giá `≤ 50.000đ`), kèm Mic & Loa đọc tự động. |
-| 🗺️ **255 Điểm đến Thực tế tại Hà Nội** | Crawler tự động tổng hợp từ **OpenStreetMap Overpass API** + **Wikipedia REST API** + 60 điểm kinh tế đêm biểu tượng (**224 điểm Kinh tế đêm** tại 24 phường, xã theo địa giới từ 7/2025), hỗ trợ Admin CRUD trực tiếp trên Web. |
+| 🗺️ **486 Điểm đến Thực tế tại Hà Nội** | Crawler tự động tổng hợp từ **OpenStreetMap Overpass API** + **Wikipedia REST API** + 60 điểm kinh tế đêm biểu tượng (**422 điểm Kinh tế đêm** tại 40 phường, xã theo địa giới từ 7/2025), hỗ trợ Admin CRUD trực tiếp trên Web. |
+| 📅 **Lịch mở cửa theo ngày** | Chọn ngày đi hoặc hỏi trợ lý “thứ 7 này”, “tối mai”: nơi nghỉ ngày đó không được xếp vào lịch trình. Ngày mở cửa đọc từ `opening_hours` của OpenStreetMap hoặc tra tay kèm nguồn ([data/place_hours.py](data/place_hours.py)). Nơi chưa rõ thì ghi “chưa rõ ngày nghỉ, nên gọi trước”, không đoán. Có nhắc khi trúng Tết và ngày lễ. |
+| 🔁 **Đổi, bỏ, thêm điểm dừng** | Mỗi điểm dừng có danh sách nơi thay thế vẫn vừa giờ và ngân sách; giờ đi, tuyến đường và so sánh được tính lại, có thể hoàn tác. Nơi tự thêm mà đóng cửa hoặc vượt ngân sách thì có cảnh báo. |
+| 🔗 **Chia sẻ & lưu lịch trình** | Đường link chứa sẵn các điểm dừng, không cần tài khoản và không gửi gì lên máy chủ. Điểm xuất phát chỉ được kèm khi bạn đồng ý. Lịch trình đã lưu nằm trong trình duyệt. |
+| 🌦️ **Dự báo thời tiết thật** | Lấy từ [Open-Meteo](https://open-meteo.com/) (miễn phí, không cần khóa, tối đa 16 ngày tới). Trời có thể mưa thì ưu tiên nơi trong nhà; bạn vẫn tự chọn được. |
+| 🚩 **Báo thông tin sai** | Khách báo nơi đã đóng cửa, sai giờ hoặc sai vị trí. Người quản trị xem, sửa ngày giờ mở cửa rồi đánh dấu đã xử lý; báo cáo không tự thay đổi dữ liệu. |
+| 🌐 **Giao diện Việt – Anh** | Đổi bằng nút trên đầu trang hoặc thêm `?lang=en`. Câu chữ nằm trong [frontend/i18n.js](frontend/i18n.js), có kiểm thử báo khi thiếu bản dịch. |
 | 📊 **Dashboard Đánh giá & Thống kê** | Trực quan hóa bằng Chart.js: đường cong hội tụ InfoNCE Loss, biểu đồ so sánh Benchmark (`NDCG@10`, `MRR`, `Recall@K`, `Cold-Start Hit@10`) và bảng so sánh Trước & Sau tối ưu lộ trình. |
 
 ---
@@ -68,7 +74,7 @@ flowchart LR
         OSM["OpenStreetMap\nOverpass API"] --> CRAWL["crawl_hanoi_pois.py"]
         WIKI["Wikipedia VI/EN\nREST API"] --> CRAWL
         CUR["60 Điểm Kinh tế đêm\nBiểu tượng Hà Nội"] --> CRAWL
-        CRAWL --> DB[("255 Điểm đến Hà Nội\nJSON / CSV")]
+        CRAWL --> DB[("486 Điểm đến Hà Nội\nJSON / CSV")]
     end
 
     subgraph ML["2. Lõi Contrastive Learning & Tối ưu TOPTW"]
@@ -125,10 +131,10 @@ thỏa mãn chặt chẽ khung giờ mở cửa xuyên đêm ($t \in [6.0, 30.0]
 
 | Hệ thống | Có đáp án đúng trong 4 gợi ý | Recall@4 | MRR@4 | NDCG@4 |
 | :--- | :---: | :---: | :---: | :---: |
-| Popularity Baseline | 6.7% | 5.6% | 0.0347 | 0.0389 |
-| Chỉ Two-Tower | 25.0% | 16.0% | 0.1653 | 0.1463 |
-| Chỉ từ khóa (TF-IDF) | 88.3% | 71.8% | 0.7389 | 0.6794 |
-| **Trợ lý hoàn chỉnh (Two-Tower + từ khóa + bộ lọc)** | **93.3%** | **85.1%** | **0.9097** | **0.8536** |
+| Popularity Baseline | 6.7% | 5.4% | 0.0347 | 0.0383 |
+| Chỉ Two-Tower | 35.0% | 19.9% | 0.2528 | 0.1883 |
+| Chỉ từ khóa (TF-IDF) | 83.3% | 62.8% | 0.6569 | 0.5892 |
+| **Trợ lý hoàn chỉnh (Two-Tower + từ khóa + bộ lọc)** | **96.7%** | **85.7%** | **0.9361** | **0.8624** |
 
 > **Nhận xét:** Two-Tower học được mức phù hợp chung (loại hình, giờ, giá, thời tiết) nhưng không nhận ra món ăn hay loại hình biểu diễn cụ thể, nên một mình nó kém hơn tìm theo từ khóa. Kết hợp cả hai cho kết quả tốt nhất. Bộ câu hỏi do người phát triển viết, còn nhỏ; nên bổ sung câu hỏi thật của người dùng.
 
@@ -138,9 +144,9 @@ thỏa mãn chặt chẽ khung giờ mở cửa xuyên đêm ($t \in [6.0, 30.0]
 
 | Mô hình | Recall@5 | Recall@10 | MRR | NDCG@10 | Thỏa mãn Giờ & Giá @5 | Cold-Start Hit@10 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Popularity Baseline | 0.1453 | 0.1420 | 0.2305 | 0.1268 | 72.1% | 37.7% |
-| TF-IDF Content-Based | 0.3527 | 0.3875 | 0.5603 | 0.3764 | 83.9% | 51.9% |
-| **Two-Tower Contrastive Learning** | **0.8073** | **0.8134** | **0.9602** | **0.8280** | **96.7%** | **72.8%** |
+| Popularity Baseline | 0.1327 | 0.1309 | 0.2294 | 0.1205 | 71.7% | 40.8% |
+| TF-IDF Content-Based | 0.2487 | 0.2885 | 0.4621 | 0.2829 | 77.5% | 48.3% |
+| **Two-Tower Contrastive Learning** | **0.7827** | **0.7739** | **0.9194** | **0.7865** | **95.4%** | **62.2%** |
 
 ---
 
@@ -167,7 +173,7 @@ cd hanoi-night-tourism-ai
 # Cài đặt thư viện
 pip install -r requirements.txt
 
-# (Tùy chọn) Chạy lại crawler lấy dữ liệu mới từ OpenStreetMap & Wikipedia
+# (Tùy chọn) Thêm địa điểm mới từ OpenStreetMap & Wikipedia; giữ nguyên nơi đã có, bỏ qua nơi trùng
 python data/crawl_hanoi_pois.py
 
 # (Tùy chọn) Sinh lại dữ liệu và huấn luyện lại mô hình PyTorch
@@ -197,7 +203,7 @@ uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload --env-file .env.loc
 | Phương thức | Endpoint | Chức năng |
 | :--- | :--- | :--- |
 | `GET` | `/api/health` | Kiểm tra trạng thái hệ thống, số lượng POI và nhiệt độ $\tau$ của mô hình |
-| `GET` | `/api/pois` | Tra cứu, lọc 255+ điểm đến Hà Nội theo phường hoặc khu, danh mục, kinh tế đêm, từ khóa |
+| `GET` | `/api/pois` | Tra cứu, lọc 480+ điểm đến Hà Nội theo phường hoặc khu, danh mục, kinh tế đêm, từ khóa |
 | `POST` | `/api/pois` | 🔑 Thêm điểm đến / sự kiện đêm mới + mã hóa Zero-Shot Contrastive tức thì |
 | `PUT` / `DELETE` | `/api/pois/{id}` | 🔑 Cập nhật hoặc xóa điểm đến và đồng bộ không gian vector AI |
 | `POST` | `/api/recommend` | Gợi ý xếp hạng điểm đến bằng Two-Tower Contrastive Learning |

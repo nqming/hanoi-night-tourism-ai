@@ -20,6 +20,9 @@ Thumbs.db
 .env
 .env.local
 
+# Visitors' reports (kept on the machine that received them)
+data/processed/poi_reports.json
+
 # Temporary files
 *.tmp
 *.bak

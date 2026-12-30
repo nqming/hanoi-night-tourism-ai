@@ -66,8 +66,13 @@ def simulate_sequence(
     budget_vnd: int,
     transport_mode: str,
     max_wait_min: float = 40.0,
+    strict: bool = True,
 ) -> Optional[Dict[str, Any]]:
-    """Simulate a candidate sequence of (poi, ai_score) entries and validate all constraints."""
+    """Simulate a candidate sequence of (poi, ai_score) entries and validate all constraints.
+
+    `strict=False` is for stops the visitor chose: the visit is always planned, and what does not
+    work out is listed in the `issues` of the stop.
+    """
     cur_lat, cur_lon = start_lat, start_lon
     cur_time = start_hour
     total_cost = 0
@@ -83,27 +88,35 @@ def simulate_sequence(
         ai_sim = entry["cosine_similarity"]
         match_pct = entry["match_percent"]
 
-        cost = int(poi["avg_cost_vnd"])
-        if total_cost + cost > budget_vnd:
-            return None
-
+        issues: List[str] = ["closed_day"] if poi.get("closed_day") else []
         dist_km, travel_min = estimate_travel(cur_lat, cur_lon, poi["lat"], poi["lon"], transport_mode)
         arrival = cur_time + travel_min / 60.0
 
         open_h, close_h = effective_open_window(poi, start_hour, end_hour)
         duration_h = float(poi["duration_min"]) / 60.0
 
-        if arrival < open_h:
+        # A stop the visitor insists on is not worth waiting for until the next morning
+        never_opens = not strict and (issues or open_h >= end_hour)
+        if arrival < open_h and not never_opens:
             wait_min = (open_h - arrival) * 60.0
             if wait_min > max_wait_min:
-                return None
+                issues.append("long_wait")
             service_start = open_h
         else:
             wait_min = 0.0
             service_start = arrival
 
         departure = service_start + duration_h
-        if departure > min(close_h, end_hour) + 1e-6:
+        if not issues and (never_opens or arrival >= close_h):
+            issues.append("not_open")
+        elif not never_opens and departure > close_h + 1e-6:
+            issues.append("closing")
+        if departure > end_hour + 1e-6:
+            issues.append("past_end")
+        cost = int(poi["avg_cost_vnd"])
+        if total_cost + cost > budget_vnd:
+            issues.append("over_budget")
+        if issues and strict:
             return None
 
         total_cost += cost
@@ -133,6 +146,7 @@ def simulate_sequence(
                 "score": _score(entry),
                 "match_percent": match_pct,
                 "reasons": entry.get("reasons", []),
+                "issues": issues,
             }
         )
 
@@ -216,6 +230,7 @@ def _backtracking_penalty(
 # Large enough to outweigh the fixed gains of an extra stop, so a stop of another kind is only
 # added when it matches the user's own words very well
 UNWANTED_STOP_PENALTY = 0.9
+RAIN_PENALTY = 0.35  # for an outdoor stop on a rainy evening
 
 
 def _objective_score(
@@ -465,7 +480,7 @@ def optimize_itinerary(
             continue
         entry = dict(item)
         if weather == "rainy" and not poi.get("indoor", False):
-            entry["score"] = round(_score(entry) - 0.35, 4)
+            entry["score"] = round(_score(entry) - RAIN_PENALTY, 4)
             entry["match_percent"] = round(max(10.0, entry["match_percent"] - 20.0), 1)
         pool.append(entry)
     pool.sort(key=_score, reverse=True)
@@ -594,6 +609,23 @@ def optimize_itinerary(
     else:
         optimized = best_overall[2]
 
+    return _with_comparison(
+        optimized, all_pois, score_lookup, start_lat, start_lon, start_hour, end_hour, budget_vnd, transport_mode
+    )
+
+
+def _with_comparison(
+    optimized: Dict[str, Any],
+    all_pois: List[Dict[str, Any]],
+    score_lookup: Dict[str, Dict[str, Any]],
+    start_lat: float,
+    start_lon: float,
+    start_hour: float,
+    end_hour: float,
+    budget_vnd: int,
+    transport_mode: str,
+) -> Dict[str, Any]:
+    """The itinerary next to the naive one of the same length, and the differences."""
     baseline = _build_naive_baseline(
         all_pois=all_pois,
         score_lookup=score_lookup,
@@ -642,3 +674,114 @@ def optimize_itinerary(
         },
         "start_point": {"lat": start_lat, "lon": start_lon, "transport_mode": transport_mode},
     }
+
+
+def _count_issues(sim: Dict[str, Any]) -> int:
+    return sum(len(s["issues"]) for s in sim["stops"])
+
+
+def schedule_stops(
+    chosen: List[Dict[str, Any]],
+    ranked_candidates: List[Dict[str, Any]],
+    all_pois: List[Dict[str, Any]],
+    start_hour: float,
+    end_hour: float,
+    budget_vnd: int,
+    transport_mode: str,
+    start_lat: float,
+    start_lon: float,
+    keep_order: bool = False,
+) -> Dict[str, Any]:
+    """Plan exactly the stops the visitor chose, in the best order unless theirs must be kept.
+
+    Same result as `optimize_itinerary`. Stops that do not fit stay in, with their `issues`.
+    """
+    place_and_time = (start_lat, start_lon, start_hour)
+
+    def plan(seq: List[Dict[str, Any]]) -> Tuple[float, float, Dict[str, Any]]:
+        sim = simulate_sequence(seq, *place_and_time, end_hour, budget_vnd, transport_mode, strict=False)
+        return _count_issues(sim), -_objective_score(sim, *place_and_time, prefer_night=end_hour >= 20.0), sim
+
+    best = plan(chosen)
+    if not keep_order and len(chosen) <= 6:
+        best = min((plan(list(order)) for order in itertools.permutations(chosen)), key=lambda p: p[:2])
+    elif not keep_order:
+        order = list(chosen)
+        improved = True
+        while improved:
+            improved = False
+            for i, j in itertools.combinations(range(len(order)), 2):
+                for attempt in (
+                    order[:i] + order[i : j + 1][::-1] + order[j + 1 :],
+                    order[:i] + order[i + 1 : j + 1] + [order[i]] + order[j + 1 :],
+                ):
+                    found = plan(attempt)
+                    if found[:2] < best[:2]:
+                        best, order, improved = found, attempt, True
+    return _with_comparison(
+        best[2],
+        all_pois,
+        {item["poi"]["id"]: item for item in ranked_candidates},
+        *place_and_time,
+        end_hour,
+        budget_vnd,
+        transport_mode,
+    )
+
+
+def stop_options(
+    chosen: List[Dict[str, Any]],
+    ranked_candidates: List[Dict[str, Any]],
+    start_hour: float,
+    end_hour: float,
+    budget_vnd: int,
+    transport_mode: str,
+    start_lat: float,
+    start_lon: float,
+    weather: str = "clear",
+    replace_id: Optional[str] = None,
+    limit: int = 8,
+) -> List[Dict[str, Any]]:
+    """Places that fit in the itinerary: instead of the stop `replace_id`, or as one more stop.
+
+    The other stops keep their order, and an option never causes a problem they did not have.
+    """
+    def plan(seq: List[Dict[str, Any]]) -> Dict[str, Any]:
+        return simulate_sequence(
+            seq, start_lat, start_lon, start_hour, end_hour, budget_vnd, transport_mode, strict=False
+        )
+
+    ids = [e["poi"]["id"] for e in chosen]
+    others = [e for e in chosen if e["poi"]["id"] != replace_id]
+    slots = [ids.index(replace_id)] if replace_id in ids else range(len(others) + 1)
+    current = plan(chosen)["summary"]
+    allowed = _count_issues(plan(others))
+    options: List[Tuple[float, Dict[str, Any]]] = []
+    for item in ranked_candidates:
+        if item["poi"]["id"] in ids:
+            continue
+        best = None
+        for slot in slots:
+            sim = plan(others[:slot] + [item] + others[slot:])
+            distance = sim["summary"]["total_distance_km"]
+            if _count_issues(sim) <= allowed and (best is None or distance < best[0]):
+                best = (distance, slot, sim)
+        if best is None:
+            continue
+        distance, slot, sim = best
+        rain = RAIN_PENALTY if weather == "rainy" and not item["poi"].get("indoor") else 0.0
+        options.append(
+            (
+                _score(item) - rain - 0.5 * distance,
+                {
+                    "poi": item["poi"],
+                    "match_percent": item["match_percent"],
+                    "start_time": sim["stops"][slot]["start_time"],
+                    "extra_distance_km": round(distance - current["total_distance_km"], 2),
+                    "extra_cost_vnd": sim["summary"]["total_cost_vnd"] - current["total_cost_vnd"],
+                    "stop_ids": [s["poi"]["id"] for s in sim["stops"]],
+                },
+            )
+        )
+    options.sort(key=lambda o: o[0], reverse=True)
+    return [option for _, option in options[:limit]]

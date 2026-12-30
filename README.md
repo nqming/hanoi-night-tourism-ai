@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/PyTorch-Two--Tower%20Contrastive-EE4C2C?style=flat&logo=pytorch&logoColor=white" alt="PyTorch" />
   <img src="https://img.shields.io/badge/FastAPI-0.115+-009688?style=flat&logo=fastapi&logoColor=white" alt="FastAPI" />
   <img src="https://img.shields.io/badge/Docker-Ready-2496ED?style=flat&logo=docker&logoColor=white" alt="Docker" />
-  <img src="https://img.shields.io/badge/Dataset-255%20Hanoi%20POIs-F59E0B?style=flat" alt="255 POIs" />
+  <img src="https://img.shields.io/badge/Dataset-486%20Hanoi%20POIs-F59E0B?style=flat" alt="486 POIs" />
   <img src="https://img.shields.io/badge/License-MIT-10B981?style=flat" alt="MIT License" />
 </p>
 
@@ -52,10 +52,16 @@ Instead of relying on static top-10 lists or naive keyword search, the platform 
 | :--- | :--- |
 | 🧠 **Two-Tower Contrastive Learning** | PyTorch Residual Dual-Encoder projecting bilingual queries + temporal/budget/weather context and POI embeddings into a shared L2-normalized space. Supports **Zero-Shot Cold-Start** encoding for newly added night events. |
 | 🧭 **Anti-Backtracking TOPTW Solver** | Multi-objective Beam Search + Exact Permutation ($k!$) & 2-Opt refinement. Strictly respects opening hours (including past-midnight wrap-around `00:00–05:00`), budget caps, weather (indoor priority when raining), and start-proximity ordering. |
-| 🎨 **Multi-Color Parallel Street Routing** | Every leg (`S → #1`, `#1 → #2`, ...) renders in a distinct high-contrast color along real Hanoi streets via **OSRM**. Legs that share a street lie side by side, a fixed number of pixels apart at every zoom. Legs under 300 m and pedestrian streets use walking routes; dotted lines are the parts done on foot. |
+| 🎨 **Multi-Color Parallel Street Routing** | Every leg (`S → #1`, `#1 → #2`, ...) renders in a distinct high-contrast color along real Hanoi streets via **OSRM**, with **BRouter** and **Valhalla** as further sources when OSRM is slow or unreachable. Loaded routes are kept in the browser, and at most two requests run at a time. Legs that share a street lie side by side, a fixed number of pixels apart at every zoom. Legs under 300 m and pedestrian streets use walking routes; dotted lines are the parts done on foot. |
 | 📍 **Dynamic Start Location** | Supports **Browser GPS Geolocation** with automatic Nominatim reverse geocoding, **free-text Hanoi address search**, and **interactive map clicking / draggable `S` marker**. |
 | 🎙️ **Voice-Enabled Grounded RAG** | Bilingual (VI/EN) semantic retrieval assistant with strict intent parsing (e.g., *"sau 0h đêm đi ăn gì với tài chính 50k"* → filters strictly to open `night_food` venues `≤ 50,000đ` after `00:00 (+1)`), plus Web Speech API Mic & TTS playback. |
-| 🗺️ **255 Real Crawled Hanoi POIs** | Automated crawler aggregating **OpenStreetMap Overpass API** + **Wikipedia REST API** + curated flagship night tours (`224` Night Economy POIs across 24 Hanoi wards, using the boundaries in force since July 2025) with live Admin CRUD. |
+| 🗺️ **486 Real Crawled Hanoi POIs** | Automated crawler aggregating **OpenStreetMap Overpass API** + **Wikipedia REST API** + curated flagship night tours (`422` Night Economy POIs across 40 Hanoi wards, using the boundaries in force since July 2025) with live Admin CRUD. |
+| 📅 **Opening Days** | Pick a date, or ask the assistant about "this Saturday": places closed on that day are left out. Days come from OpenStreetMap `opening_hours` or were looked up by hand with their source ([data/place_hours.py](data/place_hours.py)). Unknown days are shown as "call ahead", never guessed. Tet and public holidays get a reminder. |
+| 🔁 **Replace, Remove & Add Stops** | Every stop offers alternatives that still fit the time and budget; times, route and comparison are worked out again, with undo. Places added by hand that are closed or over budget get a warning. |
+| 🔗 **Share & Save** | A link holds the stops, with no account and nothing stored on the server. The starting point is included only if the visitor agrees. Saved itineraries stay in the browser. |
+| 🌦️ **Live Forecast** | From [Open-Meteo](https://open-meteo.com/) (free, no key, up to 16 days ahead). Indoor places come first when rain is likely; visitors can choose for themselves. |
+| 🚩 **Reports** | Visitors report closed places, wrong hours or wrong locations. The admin reviews them, corrects the opening days and marks them as done; a report never changes data by itself. |
+| 🌐 **Vietnamese / English Interface** | Switch with the button in the header or `?lang=en`. Texts live in [frontend/i18n.js](frontend/i18n.js), and a test fails when a translation is missing. |
 | 📊 **Evaluation & Analytics Dashboard** | Built-in interactive Chart.js analytics plotting InfoNCE training convergence, Benchmark comparisons (`NDCG@10`, `MRR`, `Recall@K`, `Cold-Start Hit@10`), and Before-vs-After route optimization gains. |
 
 ---
@@ -68,7 +74,7 @@ flowchart LR
         OSM["OpenStreetMap\nOverpass API"] --> CRAWL["crawl_hanoi_pois.py"]
         WIKI["Wikipedia VI/EN\nREST API"] --> CRAWL
         CUR["60 Flagship Night\nEconomy Venues"] --> CRAWL
-        CRAWL --> DB[("255 Hanoi POIs\nJSON / CSV")]
+        CRAWL --> DB[("486 Hanoi POIs\nJSON / CSV")]
     end
 
     subgraph ML["2. Contrastive Learning & Optimization Core"]
@@ -121,10 +127,10 @@ subject to strict opening-hour feasibility across overnight windows ($t \in [6.0
 
 | System | Correct place in the 4 shown | Recall@4 | MRR@4 | NDCG@4 |
 | :--- | :---: | :---: | :---: | :---: |
-| Popularity Baseline | 6.7% | 5.6% | 0.0347 | 0.0389 |
-| Two-Tower alone | 25.0% | 16.0% | 0.1653 | 0.1463 |
-| Keywords alone (TF-IDF) | 88.3% | 71.8% | 0.7389 | 0.6794 |
-| **Full assistant (Two-Tower + keywords + filters)** | **93.3%** | **85.1%** | **0.9097** | **0.8536** |
+| Popularity Baseline | 6.7% | 5.4% | 0.0347 | 0.0383 |
+| Two-Tower alone | 35.0% | 19.9% | 0.2528 | 0.1883 |
+| Keywords alone (TF-IDF) | 83.3% | 62.8% | 0.6569 | 0.5892 |
+| **Full assistant (Two-Tower + keywords + filters)** | **96.7%** | **85.7%** | **0.9361** | **0.8624** |
 
 > **Key Takeaway:** the Two-Tower model learns the general fit (kind of place, hours, price, weather) but does not recognise a specific dish or show, so on its own it is worse than keyword search. Combining both works best. The questions were written by the developers and the set is small; adding real user questions is encouraged.
 
@@ -134,9 +140,9 @@ subject to strict opening-hour feasibility across overnight windows ($t \in [6.0
 
 | Model | Recall@5 | Recall@10 | MRR | NDCG@10 | Constraint Sat. @5 | Cold-Start Hit@10 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Popularity Baseline | 0.1453 | 0.1420 | 0.2305 | 0.1268 | 72.1% | 37.7% |
-| TF-IDF Content-Based | 0.3527 | 0.3875 | 0.5603 | 0.3764 | 83.9% | 51.9% |
-| **Two-Tower Contrastive Learning** | **0.8073** | **0.8134** | **0.9602** | **0.8280** | **96.7%** | **72.8%** |
+| Popularity Baseline | 0.1327 | 0.1309 | 0.2294 | 0.1205 | 71.7% | 40.8% |
+| TF-IDF Content-Based | 0.2487 | 0.2885 | 0.4621 | 0.2829 | 77.5% | 48.3% |
+| **Two-Tower Contrastive Learning** | **0.7827** | **0.7739** | **0.9194** | **0.7865** | **95.4%** | **62.2%** |
 
 ---
 
@@ -163,7 +169,7 @@ cd hanoi-night-tourism-ai
 # Install dependencies
 pip install -r requirements.txt
 
-# (Optional) Re-crawl live Hanoi POIs from OpenStreetMap & Wikipedia
+# (Optional) Add new Hanoi places from OpenStreetMap & Wikipedia; stored places are kept, repeats are skipped
 python data/crawl_hanoi_pois.py
 
 # (Optional) Regenerate contrastive triplets & retrain PyTorch model
@@ -193,7 +199,7 @@ uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload --env-file .env.loc
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `GET` | `/api/health` | Service healthcheck, POI count, and learned Contrastive temperature $\tau$ |
-| `GET` | `/api/pois` | Query/filter 255+ Hanoi POIs by ward or area, category, night-only, or keyword |
+| `GET` | `/api/pois` | Query/filter 480+ Hanoi POIs by ward or area, category, night-only, or keyword |
 | `POST` | `/api/pois` | 🔑 Add a new destination/night event + instant Zero-Shot Contrastive encoding |
 | `PUT` / `DELETE` | `/api/pois/{id}` | 🔑 Update or remove a POI and sync the vector index |
 | `POST` | `/api/recommend` | Two-Tower Contrastive Learning ranked POI recommendations |
@@ -235,8 +241,9 @@ hanoi-night-tourism-ai/
 │   ├── wards.py, hanoi_wards.json  # Current wards (July 2025), looked up from coordinates (OpenStreetMap, ODbL)
 │   ├── curated_hanoi_night.py      # 60 curated flagship Hanoi Night Economy venues
 │   ├── crawl_hanoi_pois.py         # Automated OpenStreetMap Overpass + Wikipedia crawler
+│   ├── osm_picks.py                # Hand-picked OSM places with their own descriptions and prices
 │   ├── generate_training_pairs.py  # Bilingual Positive & Hard-Negative triplet generator
-│   └── processed/                  # hanoi_pois.json (255 POIs), hanoi_pois.csv, training_pairs.json
+│   └── processed/                  # hanoi_pois.json (486 POIs), hanoi_pois.csv, training_pairs.json
 ├── ml/
 │   ├── features.py                 # Bilingual TF-IDF + SVD + cyclic temporal & structured encoders
 │   ├── model.py                    # PyTorch Two-Tower Contrastive Net (InfoNCE + Hard-Negative Margin)
@@ -246,7 +253,7 @@ hanoi-night-tourism-ai/
 │   ├── rag_assistant.py            # Grounded VI/EN RAG engine with strict midnight/budget/category parsing
 │   └── checkpoints/                # Trained weights, feature extractor, embeddings & metrics.json
 ├── backend/                        # FastAPI app, Pydantic v2 schemas, thread-safe POI CRUD storage
-├── frontend/                       # Tailwind UI, Leaflet + OSRM multi-color parallel legs, Web Speech Voice AI
+├── frontend/                       # Tailwind UI, Leaflet + OSRM multi-color parallel legs, Web Speech Voice AI (colours, fonts, spacing: tokens at the top of styles.css)
 └── tests/test_suite.py             # 9 automated unit & FastAPI integration tests
 ```
 

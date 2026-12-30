@@ -12,7 +12,7 @@ import unicodedata
 import urllib.parse
 import zlib
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import requests
 
@@ -21,7 +21,10 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from data.curated_hanoi_night import CURATED_HANOI_POIS
+from data.place_hours import PLACE_HOURS
+from data.osm_picks import OSM_PICKS, OSM_SKIP
 from data.wards import address_in_ward, familiar_area, find_ward, place_fields
+from ml.features import strip_accents
 
 OUTPUT_DIR = ROOT_DIR / "data" / "processed"
 JSON_PATH = OUTPUT_DIR / "hanoi_pois.json"
@@ -32,12 +35,11 @@ USER_AGENT = "HanoiNightTourismAI/1.0 (Student Research Project - 65TTNT)"
 
 OVERPASS_ENDPOINTS = [
     "https://overpass-api.de/api/interpreter",
-    "https://overpass.kumi.systems/api/interpreter",
-    "https://overpass.openstreetmap.ru/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
 ]
 
-# Central Hanoi bounding box covering Hoan Kiem, Ba Dinh, Tay Ho, Dong Da, Hai Ba Trung, Cau Giay
-HANOI_BBOX = (20.990, 105.780, 21.085, 105.875)
+# The former urban districts, from Hà Đông to Long Biên (south, west, north, east)
+HANOI_BBOX = (20.930, 105.700, 21.120, 105.940)
 
 CATEGORY_DEFAULTS: Dict[str, Dict[str, Any]] = {
     "heritage_night": {"open": 8.0, "close": 21.5, "cost": 100000, "duration": 65, "indoor": False},
@@ -59,8 +61,17 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
-def normalize_name(name: str) -> str:
-    return re.sub(r"[^a-z0-9\u00c0-\u1ef9]+", " ", name.lower()).strip()
+# Words that say what a place is, not which one: "Nhà hàng Yumi" and "Yumi" are the same place
+_GENERIC_WORDS = re.compile(
+    r"\b(?:nha hang|cua hang|quan an|quan bar|quan pub|quan beer|quan bia|quan|tiem|ca phe|cafe|coffee|restaurant|the"
+    r"|rap chieu phim|rap phim|cinemas?|co so \d+)\b"
+)
+
+
+def name_key(name: str) -> str:
+    """A name reduced to what tells places apart: no accents, punctuation or generic words."""
+    plain = re.sub(r"[^a-z0-9]+", " ", strip_accents(name).lower()).strip()
+    return " ".join(_GENERIC_WORDS.sub(" ", plain).split()) or plain
 
 
 _DAYS = ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
@@ -205,39 +216,32 @@ def enrich_curated_with_wikipedia(pois: List[Dict[str, Any]]) -> Tuple[List[Dict
 
 
 def query_overpass_hanoi() -> List[Dict[str, Any]]:
-    """Query OpenStreetMap Overpass API for real Hanoi tourism & night-economy POIs."""
-    s, w, n, e = HANOI_BBOX
-    query = f"""
-    [out:json][timeout:40];
-    (
-      node["tourism"~"^(attraction|museum|viewpoint|gallery|artwork)$"]["name"]({s},{w},{n},{e});
-      way["tourism"~"^(attraction|museum|viewpoint|gallery)$"]["name"]({s},{w},{n},{e});
-      node["amenity"~"^(theatre|arts_centre|cinema|bar|pub|nightclub|biergarten|marketplace)$"]["name"]({s},{w},{n},{e});
-      way["amenity"~"^(theatre|arts_centre|marketplace)$"]["name"]({s},{w},{n},{e});
-      node["historic"~"^(monument|memorial|citadel|castle|archaeological_site)$"]["name"]({s},{w},{n},{e});
-      way["leisure"="park"]["name"]({s},{w},{n},{e});
-      node["amenity"~"^(restaurant|cafe|fast_food|ice_cream)$"]["name"]["opening_hours"]({s},{w},{n},{e});
-      node["amenity"~"^(restaurant|cafe)$"]["name"]["cuisine"]({s},{w},{n},{e});
-    );
-    out center 950;
-    """
+    """The hand-picked places by id, plus every place to eat or drink with known opening hours."""
+    box = ",".join(map(str, HANOI_BBOX))
+    picks = "".join(
+        f"{kind}(id:{','.join(ref.split('/')[1] for ref in OSM_PICKS if ref.startswith(kind))});"
+        for kind in ("node", "way", "relation")
+    )
+    kinds = "restaurant|cafe|fast_food|ice_cream|bar|pub|nightclub|biergarten"
+    query = f'''
+    [out:json][timeout:60];
+    ({picks} nwr["amenity"~"^({kinds})$"]["name"]["opening_hours"]({box}););
+    out center tags;
+    '''
     for endpoint in OVERPASS_ENDPOINTS:
         try:
             print(f"[Crawler] Querying Overpass API: {endpoint} ...")
-            resp = requests.post(
-                endpoint,
-                data={"data": query},
-                headers={"User-Agent": USER_AGENT},
-                timeout=40,
-            )
-            if resp.status_code == 200:
-                payload = resp.json()
-                elements = payload.get("elements", [])
-                print(f"[Crawler] Received {len(elements)} raw OSM elements from {endpoint}")
-                if elements:
-                    return elements
-            else:
+            resp = requests.post(endpoint, data={"data": query}, headers={"User-Agent": USER_AGENT}, timeout=70)
+            if resp.status_code != 200:
                 print(f"[Crawler] Overpass HTTP {resp.status_code} from {endpoint}")
+                continue
+            payload = resp.json()
+            elements = payload.get("elements", [])
+            if payload.get("remark"):  # the server stopped early: the list is not complete
+                print(f"[Crawler] Overpass: {payload['remark']}")
+            elif elements:
+                print(f"[Crawler] Received {len(elements)} raw OSM elements from {endpoint}")
+                return elements
         except Exception as exc:
             print(f"[Crawler] Overpass error ({endpoint}): {exc}")
     return []
@@ -266,6 +270,8 @@ def tidy_osm_poi(poi: Dict[str, Any]) -> Dict[str, Any]:
     records that are already stored.
     """
     p = dict(poi)
+    if p.get("reviewed"):  # chosen by hand in osm_picks.py, with its own values
+        return p
     kinds = set(p["tags"])
     name = p["name"].lower()
     vi, en = p["description_vi"], p["description_en"]
@@ -358,6 +364,8 @@ def estimate_osm_poi_fields(
             base_cost = 35000 + (seed_val % 4) * 5000
         elif any(k in cuisine.lower() for k in ("vietnamese", "noodle", "pho", "bun", "street")):
             base_cost = 45000 + (seed_val % 5) * 10000
+        elif any(k in f"{cuisine} {name}".lower() for k in ("buffet", "bbq", "nướng", "barbecue", "korean", "hotpot", "lẩu")):
+            base_cost = 200000 + (seed_val % 4) * 30000
         elif any(k in cuisine.lower() for k in ("french", "japanese", "steak", "fine")):
             base_cost = 250000 + (seed_val % 4) * 50000
         else:
@@ -458,68 +466,140 @@ def estimate_osm_poi_fields(
     })
 
 
-def merge_and_balance_pois(
-    curated: List[Dict[str, Any]], osm_elements: List[Dict[str, Any]], max_osm_per_category: int = 55
-) -> List[Dict[str, Any]]:
-    """Deduplicate OSM records against curated POIs and keep a clean balanced dataset."""
-    final_pois = list(curated)
-    existing_coords = [(p["lat"], p["lon"], normalize_name(p["name"])) for p in final_pois]
-    cat_counts: Dict[str, int] = {}
+def picked_poi(elem: Dict[str, Any], pick: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Record of a place listed in osm_picks.py: position and hours from OSM, the rest from the list."""
+    tags = elem["tags"]
+    center = elem.get("center") or elem
+    lat, lon = float(center["lat"]), float(center["lon"])
+    found = find_ward(lat, lon)
+    if not found:
+        return None
+    name = unicodedata.normalize("NFC", pick.get("name") or tags["name"]).strip()
+    raw_hours = tags.get("opening_hours", "")
+    open_h, close_h = parse_opening_hours(raw_hours, *pick.get("hours", (8.0, 17.0)))
+    district = familiar_area(found["name"], lon)
+    is_night = close_h >= 20.5
+    street = f"{tags.get('addr:housenumber', '')} {tags['addr:street']}" if tags.get("addr:street") else ""
+    kinds = [tags[k].lower() for k in ("tourism", "amenity", "historic", "leisure", "shop") if tags.get(k)]
+    return {
+        "id": f"osm_{elem['type'][0]}_{elem['id']}",
+        "name": name,
+        "name_en": pick.get("name_en") or tags.get("name:en") or name,
+        "category": pick["category"],
+        "ward": found["name"],
+        "district": district,
+        "address": address_in_ward(street, found["name"]),
+        "lat": round(lat, 6),
+        "lon": round(lon, 6),
+        "open_hour": open_h,
+        "close_hour": close_h,
+        "is_night_economy": is_night,
+        "avg_cost_vnd": pick["cost"],
+        "duration_min": pick["duration"],
+        "rating": None,
+        "review_count": None,
+        "indoor": pick["indoor"],
+        "tags": list(dict.fromkeys(
+            [pick["category"], district.lower(), *(["kinh tế đêm", "night economy"] if is_night else []), *kinds]
+        )),
+        "description_vi": pick["vi"],
+        "description_en": pick["en"],
+        "osm_opening_hours": raw_hours,
+        "source": "osm",
+        "reviewed": True,
+        "wikipedia": tags.get("wikipedia", ""),
+    }
 
-    # Prefer OSM elements that have opening_hours or website/description first
-    def richness(el: Dict[str, Any]) -> int:
-        t = el.get("tags", {})
-        return (
-            (3 if "opening_hours" in t else 0)
-            + (2 if "name:en" in t else 0)
-            + (2 if "wikipedia" in t or "wikidata" in t else 0)
-            + (1 if "addr:street" in t else 0)
-            + (1 if "cuisine" in t else 0)
-        )
 
-    sorted_osm = sorted(osm_elements, key=richness, reverse=True)
+# Mapping classes at a university left many invented places in these wards
+_UNRELIABLE_WARDS = ("Phường Đông Ngạc", "Phường Tây Tựu", "Phường Thượng Cát", "Phường Phú Diễn")
+_NOT_A_PLACE_NAME = re.compile(r"nhom ?\d|^\W*\d+\W*$|^(?:quan bia|nha hang|quan an|ca phe|cafe|tra da|cafe bar)$|sneaker|san go")
 
-    for idx, elem in enumerate(sorted_osm):
+
+def is_reliable_venue(poi: Dict[str, Any], tags: Dict[str, str]) -> bool:
+    """Whether an OSM place to eat or drink is known well enough to be suggested for an evening."""
+    raw_hours = tags.get("opening_hours", "")
+    hours_known = parse_opening_hours(raw_hours, -1.0, -1.0) != (-1.0, -1.0) and "24/7" not in raw_hours
+    return (
+        hours_known
+        and poi["close_hour"] >= 21.5
+        and poi["close_hour"] - poi["open_hour"] <= 19
+        and not (tags.get("brand") or tags.get("brand:wikidata"))  # chains say little about Hanoi
+        and bool(tags.get("addr:street") or tags.get("website") or tags.get("phone"))
+        and poi["ward"] not in _UNRELIABLE_WARDS
+        and not _NOT_A_PLACE_NAME.search(re.sub(r"[&]", " ", strip_accents(poi["name"]).lower()).replace("  ", " "))
+    )
+
+
+def is_duplicate(poi: Dict[str, Any], others: List[Dict[str, Any]]) -> bool:
+    """Same id, same name anywhere, or one name inside the other within 100 m."""
+    key = name_key(poi["name"])
+    for other in others:
+        other_key = name_key(other["name"])
+        if poi["id"] == other["id"] or key == other_key:
+            return True
+        contained = f" {key} " in f" {other_key} " or f" {other_key} " in f" {key} "
+        if contained and haversine_km(poi["lat"], poi["lon"], other["lat"], other["lon"]) < 0.1:
+            return True
+    return False
+
+
+def new_osm_pois(
+    known: List[Dict[str, Any]], elements: List[Dict[str, Any]], max_food: int = 12, max_cafes: int = 6
+) -> Iterator[Dict[str, Any]]:
+    """OSM places that are not in `known` yet: the hand-picked ones, then reliable places to eat or drink."""
+    known = list(known)
+    for elem in elements:
+        pick = OSM_PICKS.get(f"{elem['type']}/{elem['id']}")
+        poi = picked_poi(elem, pick) if pick else None
+        if poi and not is_duplicate(poi, known):
+            known.append(poi)
+            yield poi
+
+    def richness(elem: Dict[str, Any]) -> int:
+        weights = {"website": 2, "name:en": 2, "cuisine": 2, "check_date": 2, "phone": 1, "addr:housenumber": 1, "outdoor_seating": 1}
+        return sum(weight for tag, weight in weights.items() if tag in elem["tags"])
+
+    def is_bar(elem: Dict[str, Any]) -> bool:
+        return elem["tags"].get("amenity") in ("bar", "pub", "nightclub", "biergarten")
+
+    per_area: Dict[Tuple[str, str], int] = {}
+    for idx, elem in enumerate(sorted(elements, key=richness, reverse=True)):
+        if f"{elem['type']}/{elem['id']}" in (*OSM_PICKS, *OSM_SKIP):
+            continue
         poi = estimate_osm_poi_fields(elem, idx)
-        if not poi:
+        if not poi or poi["category"] not in ("night_food", "nightlife_cafe") or not is_reliable_venue(poi, elem["tags"]):
             continue
-
-        cat = poi["category"]
-        if cat_counts.get(cat, 0) >= max_osm_per_category:
-            continue
-
-        norm_name = normalize_name(poi["name"])
-        is_dup = False
-        for elat, elon, ename in existing_coords:
-            if norm_name == ename:
-                is_dup = True
-                break
-            if haversine_km(poi["lat"], poi["lon"], elat, elon) < 0.06 and (
-                norm_name in ename or ename in norm_name
-            ):
-                is_dup = True
-                break
-        if is_dup:
-            continue
-
-        final_pois.append(poi)
-        existing_coords.append((poi["lat"], poi["lon"], norm_name))
-        cat_counts[cat] = cat_counts.get(cat, 0) + 1
-
-    return final_pois
+        # Bars are few and made for the evening: take them all. Cafés and restaurants are spread over the city.
+        limit = 999 if is_bar(elem) else max_food if poi["category"] == "night_food" else max_cafes
+        area = (poi["category"] + str(is_bar(elem)), poi["district"])
+        if per_area.get(area, 0) < limit and not is_duplicate(poi, known):
+            per_area[area] = per_area.get(area, 0) + 1
+            known.append(poi)
+            yield poi
 
 
-def load_admin_pois() -> List[Dict[str, Any]]:
-    """POIs added through the web admin; a re-crawl must never drop them."""
+def load_stored_pois() -> List[Dict[str, Any]]:
     if not JSON_PATH.exists():
         return []
     with JSON_PATH.open("r", encoding="utf-8") as f:
-        return [p for p in json.load(f) if p.get("source") == "admin_created"]
+        return json.load(f)
+
+
+def refresh_curated(stored: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], int]:
+    """Stored places with the current values of the curated list; new curated places come first."""
+    by_id = {p["id"]: p for p in stored}
+    missing = [p for p in CURATED_HANOI_POIS if p["id"] not in by_id]
+    enriched, _ = enrich_curated_with_wikipedia(missing)
+    current = {p["id"]: {k: v for k, v in p.items() if not k.startswith("wiki_title")} for p in CURATED_HANOI_POIS}
+    refreshed = [{**p, **current.get(p["id"], {})} for p in stored]
+    merged = enriched + refreshed
+    return merged, sum(1 for p in merged if p.get("wiki_excerpt_vi"))
 
 
 def save_outputs(pois: List[Dict[str, Any]], wiki_enriched: int, raw_osm_count: int) -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    pois = [{**p, **place_fields(p)} for p in load_admin_pois() + pois]
+    pois = [{**p, **place_fields(p), **PLACE_HOURS.get(p["id"], {})} for p in pois]
     if JSON_PATH.exists():
         shutil.copy2(JSON_PATH, JSON_PATH.with_suffix(".json.bak"))
     tmp_path = JSON_PATH.with_suffix(".json.tmp")
@@ -539,6 +619,8 @@ def save_outputs(pois: List[Dict[str, Any]], wiki_enriched: int, raw_osm_count: 
         "lon",
         "open_hour",
         "close_hour",
+        "weekly_hours",
+        "osm_opening_hours",
         "is_night_economy",
         "avg_cost_vnd",
         "duration_min",
@@ -592,30 +674,27 @@ def save_outputs(pois: List[Dict[str, Any]], wiki_enriched: int, raw_osm_count: 
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
 
-def run_crawl(skip_network: bool = False) -> List[Dict[str, Any]]:
-    if skip_network:
-        curated_clean = [
-            {k: v for k, v in p.items() if k not in ("wiki_title_vi", "wiki_title_en")}
-            for p in CURATED_HANOI_POIS
-        ]
-        save_outputs(curated_clean, wiki_enriched=0, raw_osm_count=0)
-        return curated_clean
+def run_crawl() -> List[Dict[str, Any]]:
+    """Add what is new to the stored dataset. Places already there, admin ones included, are kept."""
+    print("[Crawler] Step 1/3: Loading the stored places and the curated list...")
+    pois, _ = refresh_curated(load_stored_pois())
 
-    print("[Crawler] Step 1/3: Enriching curated Hanoi Night Economy POIs via Wikipedia API...")
-    curated_enriched, wiki_count = enrich_curated_with_wikipedia(CURATED_HANOI_POIS)
-    print(f"[Crawler] Enriched {wiki_count} curated POIs with Wikipedia excerpts.")
+    print("[Crawler] Step 2/3: Querying OpenStreetMap...")
+    elements = query_overpass_hanoi()
+    if not elements:
+        raise RuntimeError("Overpass API returned no data; keeping the existing dataset untouched. Try again later.")
 
-    print("[Crawler] Step 2/3: Crawling live Hanoi POIs from OpenStreetMap Overpass API...")
-    osm_elements = query_overpass_hanoi()
-    if not osm_elements:
-        raise RuntimeError(
-            "Overpass API returned no data from any endpoint; keeping the existing dataset untouched. "
-            "Try again later."
-        )
-
-    print("[Crawler] Step 3/3: Deduplicating, normalizing, and saving dataset...")
-    pois = merge_and_balance_pois(curated_enriched, osm_elements)
-    save_outputs(pois, wiki_enriched=wiki_count, raw_osm_count=len(osm_elements))
+    print("[Crawler] Step 3/3: Adding new places...")
+    added = list(new_osm_pois(pois, elements))
+    for poi in added:
+        lang, _, title = poi.pop("wikipedia", "").partition(":")
+        excerpt = fetch_wikipedia_summary(title, lang) if lang in ("vi", "en") else None
+        if excerpt:
+            poi[f"wiki_excerpt_{lang}"] = excerpt
+            time.sleep(0.1)
+    print(f"[Crawler] {len(added)} new places")
+    pois += added
+    save_outputs(pois, sum(1 for p in pois if p.get("wiki_excerpt_vi")), len(elements))
     return pois
 
 

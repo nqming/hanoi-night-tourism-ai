@@ -3,8 +3,10 @@ from __future__ import annotations
 import datetime as dt
 import re
 import unicodedata
+from functools import lru_cache
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
+from data.opening_days import Week, holiday_on, on_date, with_week
 from data.wards import in_area, load_wards, short_name
 from ml import claude_writer
 from ml.features import strip_accents
@@ -47,7 +49,7 @@ def detect_language(message: str) -> str:
 # (cháo/chào, đền/đến, mưa/mua, phở/phố, ...). They only match with their accents.
 _AMBIGUOUS_WITHOUT_ACCENTS = {
     "cháo", "chè", "mì", "lẩu", "đói", "phở", "đền", "chùa", "mưa", "tuồng", "bé",
-    "rẻ",
+    "rẻ", "cơm", "ốc",
 }
 
 
@@ -65,6 +67,10 @@ def _keyword_pattern(*keywords: str) -> re.Pattern[str]:
 
 _EVENING_HINT = _keyword_pattern("tối", "tối nay", "đêm", "khuya", "night", "evening", "tonight")
 _AFTERNOON_HINT = _keyword_pattern("chiều", "afternoon")
+_MORNING_HINT = _keyword_pattern("ăn sáng", "buổi sáng", "sáng mai", "sáng nay", "breakfast", "morning")
+_MORNING_VISIT = re.compile(
+    r"(?<!\w)(?:(?:buổi|mỗi|vào|mở) sáng|sáng (?:mai|nay|thứ|chủ|cn|t[2-7])|(?:buoi|vao) sang|sang (?:mai|thu)|morning)(?!\w)"
+)
 # "toi" alone is usually "tôi" (I), so only count it in unambiguous phrases
 _EVENING_HINT_ASCII = re.compile(r"(?<!\w)(?:toi nay|buoi toi|an toi)(?!\w)")
 
@@ -131,6 +137,8 @@ class _Clock:
             return "afternoon"
         if self.hour >= 6 and evening:
             return "night"
+        if self.hour >= 6 and _MORNING_HINT.search(lower):
+            return "morning"
         return None
 
     def resolve(self, period: Optional[str]) -> float:
@@ -241,6 +249,8 @@ def _parse_time_window(lower: str) -> Tuple[float, float]:
         return 24.0, 27.5
     if _keyword_pattern("khuya", "late night", "late-night", "sleepless").search(text):
         return 22.5, 26.5  # 22:30 -> 02:30 (+1)
+    if _MORNING_VISIT.search(text) and not _EVENING_HINT.search(text):
+        return 8.0, 12.0
     if _keyword_pattern("chiều", "hoàng hôn", "afternoon", "sunset").search(text):
         return 15.5, 22.0
 
@@ -308,7 +318,7 @@ _COMPANION_PATTERNS = [
 ]
 
 # Wards whose name is not also a landmark, a street or an older, wider area
-_BARE_WARD_NAMES = {"Cửa Nam", "Nghĩa Đô", "Yên Hòa", "Ô Chợ Dừa", "Giảng Võ", "Ngọc Hà", "Vĩnh Tuy", "Từ Liêm"}
+_BARE_WARD_NAMES = {"Cửa Nam", "Nghĩa Đô", "Yên Hòa", "Ô Chợ Dừa", "Giảng Võ", "Ngọc Hà", "Vĩnh Tuy"}
 
 
 def _ward_pattern(ward: str) -> re.Pattern[str]:
@@ -327,7 +337,14 @@ _DISTRICT_PATTERNS = [(w["name"], _ward_pattern(w["name"])) for w in load_wards(
     ("Đống Đa", _keyword_pattern("đống đa")),
     ("Hai Bà Trưng", _keyword_pattern("hai bà trưng")),
     ("Cầu Giấy", _keyword_pattern("cầu giấy")),
+    ("Từ Liêm", _keyword_pattern("từ liêm", "mỹ đình")),
+    ("Thanh Xuân", _keyword_pattern("thanh xuân")),
+    ("Hoàng Mai", _keyword_pattern("hoàng mai", "linh đàm")),
+    # The bridge and the market of that name stand on the other side of the river
+    ("Long Biên", re.compile(rf"(?<!cầu )(?<!cau )(?<!chợ )(?<!cho ){_keyword_pattern('long biên').pattern}(?! (?:bridge|market))")),
+    ("Hà Đông", _keyword_pattern("hà đông")),
 ]
+_AREA_NAMES = tuple(f" {_name.lower()} " for _name, _ in _DISTRICT_PATTERNS)
 
 # Heritage keywords that are also the name of one specific place
 _LANDMARK_KEYWORDS = ("hỏa lò", "hoàng thành", "văn miếu")
@@ -336,9 +353,10 @@ _CATEGORY_PATTERNS = [
     (
         "night_food",
         _keyword_pattern(
-            "đi ăn", "ăn gì", "ăn đêm", "ăn khuya", "ăn tối", "ăn vặt", "quán ăn", "món gì", "đói",
+            "đi ăn", "ăn gì", "ăn đêm", "ăn khuya", "ăn tối", "ăn vặt", "ăn sáng", "ăn trưa", "ăn ở đâu",
+            "ăn đâu", "ăn ngon", "ăn chỗ nào", "ăn uống", "chỗ ăn", "đồ ăn", "món ăn", "quán ăn", "nhà hàng", "hải sản", "cơm", "ốc", "món gì", "đói",
             "ẩm thực", "phở", "bún", "cháo", "xôi", "bánh mì", "bánh cuốn", "chả cá", "mì", "nướng",
-            "lẩu", "chè", "kem", "food", "foodie", "eat", "dinner", "hungry", "snack", "noodle", "porridge",
+            "lẩu", "chè", "kem", "food", "foodie", "eat", "dinner", "hungry", "restaurant", "snack", "noodle", "porridge",
         ),
     ),
     (
@@ -351,14 +369,14 @@ _CATEGORY_PATTERNS = [
     (
         "heritage_night",
         _keyword_pattern(
-            "tour đêm", "di tích", "lịch sử", *_LANDMARK_KEYWORDS, "đền", "chùa",
+            "tour đêm", "di tích", "di sản", "lịch sử", *_LANDMARK_KEYWORDS, "đền", "chùa",
             "nhà cổ", "heritage", "history", "historic", "historical", "temple", "citadel", "prison",
         ),
     ),
     (
         "culture_art",
         _keyword_pattern(
-            "múa rối", "nhà hát", "nghệ thuật", "triển lãm", "tuồng", "chèo", "ca trù", "phố sách", "art",
+            "múa rối", "nhà hát", "kịch", "xiếc", "circus", "nghệ thuật", "triển lãm", "tuồng", "chèo", "ca trù", "phố sách", "art",
             "puppet", "opera", "theatre", "theater", "show", "gallery", "galleries",
         ),
     ),
@@ -376,6 +394,43 @@ _CATEGORY_PATTERNS = [
         ),
     ),
 ]
+
+
+def _kind(name: str, asked: Tuple[str, ...], in_name: Tuple[str, ...]) -> Tuple[str, re.Pattern[str], re.Pattern[str]]:
+    return name, _keyword_pattern(*asked), _keyword_pattern(*in_name)
+
+
+# Kinds of places narrower than a category: (kind, words in the question, words in the names of such places)
+_KINDS = [
+    _kind("museum", ("bảo tàng", "museum"), ("bảo tàng", "museum")),
+    _kind("church", ("nhà thờ", "church", "cathedral"), ("nhà thờ", "church", "cathedral")),
+    _kind("temple", ("đền", "chùa", "temple", "pagoda"), ("đền", "chùa", "phủ tây hồ", "temple", "pagoda")),
+    _kind("cinema", ("rạp phim", "xem phim", "chiếu phim", "cinema", "movie"), ("rạp phim", "chiếu phim", "cinema", "bhd star", "cinex", "rạp tháng 8")),
+    _kind("aquarium", ("thủy cung", "thuỷ cung", "aquarium"), ("thủy cung", "aquarium")),
+    _kind("mall", ("trung tâm thương mại", "tttm", "mall", "shopping mall"), ("mall", "vincom", "plaza", "hanoi centre")),
+    _kind("night market", ("chợ đêm", "night market"), ("chợ đêm", "night market")),
+    _kind("walking street", ("phố đi bộ", "walking street", "pedestrian street"), ("phố đi bộ", "không gian đi bộ", "walking street")),
+    _kind("park", ("công viên", "vườn hoa", "park"), ("công viên", "vườn hoa", "vườn bách thảo", "park")),
+]
+
+
+_KIND_CATEGORY = {
+    "church": "heritage_night", "temple": "heritage_night", "cinema": "culture_art", "aquarium": "culture_art",
+    "mall": "walking_market", "night market": "walking_market", "walking street": "walking_market",
+    "park": "scenic_view",
+}
+
+
+def _is_kind(poi: Dict[str, Any], kind: str) -> bool:
+    if poi["category"] in ("night_food", "nightlife_cafe"):
+        return False
+    name = _normalize_message(poi["name"])
+    if kind == "temple" and name.startswith(("công viên", "phố", "hồ")):  # named after a temple nearby
+        return False
+    pattern = next(in_name for name, _, in_name in _KINDS if name == kind)
+    return bool(pattern.search(f"{name} | {(poi.get('name_en') or '').lower()}"))
+
+
 # Unaccented "pho" is the dish, unless it reads as "phố" (street) in a place name
 _ASCII_PHO = re.compile(
     r"(?<!\w)pho(?!\w)(?!\s+(?:co|di bo|sach|bich hoa|bia|hang|ta hien|trang tien|phung hung|tay|dem)(?!\w))"
@@ -396,23 +451,31 @@ def _normalize_message(text: str) -> str:
     return lower
 
 
+_SHORT_NAMES = {"lăng bác": "lăng chủ tịch hồ chí minh"}
 _GENERIC_NAME_WORDS = {
     "hà", "nội", "hanoi", "việt", "nam", "vietnam", "đêm", "night", "the", "of", "and",
-    "quán", "cà", "phê", "nhà", "cửa", "tiệm", "coffee", "cafe", "bar", "restaurant",
+    "quán", "cà", "phê", "nhà", "cửa", "tiệm", "coffee", "cafe", "bar", "restaurant", "rạp", "phim", "cinema", "cinemas",
 }
 
 
-def _place_phrases(poi: Dict[str, Any]) -> set[str]:
+@lru_cache(maxsize=20_000)
+def _place_phrases(place_name: str, name_en: str) -> frozenset[str]:
     """Proper-noun word pairs of a POI name, e.g. {"hỏa lò"} for "Di tích Nhà tù Hỏa Lò - Tour Đêm"."""
-    full_name = _normalize_message(poi.get("name", ""))
+    full_name = _normalize_message(place_name)
     phrases = {landmark for landmark in _LANDMARK_KEYWORDS if landmark in full_name}
+    phrases |= {short for short, name in _SHORT_NAMES.items() if name == full_name}
+    if re.match(r"bảo tàng .+ việt nam$", full_name):
+        phrases.add(full_name.removesuffix(" việt nam"))
+    english_museum = re.search(r"museum of (\w+)$", _normalize_message(name_en))
+    if english_museum:
+        phrases.add(f"{english_museum[1]} museum")
     if (
         len(full_name.split()) >= 2
         and not _GENERIC_NAME_WORDS.issuperset(full_name.split())
         and not any(pat.fullmatch(full_name) for _, pat in _DISTRICT_PATTERNS + _CATEGORY_PATTERNS)
     ):
         phrases.add(full_name)
-    for name in (poi.get("name", ""), poi.get("name_en", "")):
+    for name in (place_name, name_en):
         for segment in re.split(r"[^\w\s]+", unicodedata.normalize("NFC", name)):
             words = segment.split()
             for first, second in zip(words, words[1:]):
@@ -423,8 +486,10 @@ def _place_phrases(poi: Dict[str, Any]) -> set[str]:
                     continue
                 if any(pat.search(phrase) for _, pat in _DISTRICT_PATTERNS + _CATEGORY_PATTERNS):
                     continue
+                if any(f" {phrase} " in area for area in _AREA_NAMES):  # "Bà Trưng" of "Đền Hai Bà Trưng"
+                    continue
                 phrases.add(phrase)
-    return phrases
+    return frozenset(phrases)
 
 
 def find_mentioned_pois(message: str, pois: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -432,15 +497,83 @@ def find_mentioned_pois(message: str, pois: List[Dict[str, Any]]) -> List[Dict[s
     lower = _normalize_message(message)
     by_phrase: Dict[str, List[Dict[str, Any]]] = {}
     for poi in pois:
-        for phrase in _place_phrases(poi):
+        for phrase in _place_phrases(poi.get("name") or "", poi.get("name_en") or ""):
             by_phrase.setdefault(phrase, []).append(poi)
     found: Dict[str, Dict[str, Any]] = {}
     for phrase, owners in by_phrase.items():
+        # "hạ cờ ở lăng Bác": there the nickname only tells where
+        only_place = r"(?<!ở )(?<!gần )(?<!quanh )(?<!near )" if phrase in _SHORT_NAMES else ""
         if len(owners) <= 2 and re.search(
-            rf"(?<!\w)(?:{re.escape(phrase)}|{re.escape(strip_accents(phrase))})(?!\w)", lower
+            rf"(?<!\w){only_place}(?:{re.escape(phrase)}|{re.escape(strip_accents(phrase))})(?!\w)", lower
         ):
             found.update((p["id"], p) for p in owners)
     return list(found.values())
+
+
+_TODAY = _keyword_pattern("hôm nay", "tối nay", "đêm nay", "chiều nay", "sáng nay", "trưa nay", "today", "tonight")
+_TOMORROW = re.compile(
+    r"(?<!\w)(?:(?:ngày|sáng|trưa|chiều|tối|đêm|ngay|sang|trua|chieu|toi|dem) mai|tomorrow)(?!\w)"
+    r"|^\W*mai (?:mình|tôi|tớ|em|anh|chị|bọn|nhóm|cả|đi|muốn|có|là)(?!\w)"
+)
+_IN_TWO_DAYS = _keyword_pattern("ngày kia", "ngày mốt", "day after tomorrow")
+_WEEKEND = _keyword_pattern("cuối tuần", "weekend")
+_NEXT_WEEK = _keyword_pattern("tuần sau", "tuần tới", "next week")
+_WEEKDAY = re.compile(
+    r"(?<!\w)(?:(?:thứ|thu) ?(?P<vi>hai|ba|tư|tu|năm|nam|sáu|sau|bảy|bẩy|bay|[2-7])|t(?P<short>[2-7])"
+    r"|(?P<sunday>chủ nhật|chủ nhựt|chu nhat|cn)"
+    r"|(?P<en>monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?)(?!\w)"
+)
+_WEEKDAY_NUMBERS = {
+    "hai": 0, "ba": 1, "tư": 2, "tu": 2, "năm": 3, "nam": 3, "sáu": 4, "sau": 4, "bảy": 5, "bẩy": 5, "bay": 5,
+    "monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3, "friday": 4, "saturday": 5, "sunday": 6,
+}
+# "phố sách 19/12" is a name, so a date needs the word "ngày" or a year
+_DATE = re.compile(
+    r"(?<!\w)(?:(?:ngày|ngay|hôm|hom|on) (\d{1,2})(?:[/-]| tháng | thang )(\d{1,2})(?:[/-](\d{4}))?"
+    r"|(\d{1,2})[/-](\d{1,2})[/-](\d{4}))(?!\w)"
+)
+
+
+def _parse_day(lower: str) -> Optional[Tuple[Any, ...]]:
+    """The day a message is about, relative to the day it is read; None when it names no day."""
+    date = _DATE.search(lower)
+    if date:
+        day, month, year = [g for g in date.groups()[:3]] if date[1] else date.groups()[3:]
+        return "date", int(day), int(month), int(year) if year else None
+    if _IN_TWO_DAYS.search(lower):
+        return "in", 2
+    if _TOMORROW.search(lower):
+        return "in", 1
+    if _TODAY.search(lower) or _NOW.search(lower):
+        return "in", 0
+    weekday = _WEEKDAY.search(lower)
+    if weekday:
+        name = weekday["vi"] or weekday["short"] or weekday["en"]
+        number = 6 if weekday["sunday"] else int(name) - 2 if name.isdigit() else _WEEKDAY_NUMBERS[name]
+        return ("next_week" if _NEXT_WEEK.search(lower) else "weekday"), number
+    if _WEEKEND.search(lower):
+        return ("next_week", 5) if _NEXT_WEEK.search(lower) else ("weekend",)
+    return None
+
+
+def _resolve_day(day: Optional[Tuple[Any, ...]], today: Optional[dt.date]) -> Optional[dt.date]:
+    if not day or not today:
+        return None
+    kind, *values = day
+    if kind == "in":
+        return today + dt.timedelta(days=values[0])
+    if kind == "weekday":
+        return today + dt.timedelta(days=(values[0] - today.weekday()) % 7)
+    if kind == "weekend":
+        return today if today.weekday() >= 5 else today + dt.timedelta(days=5 - today.weekday())
+    if kind == "next_week":
+        return today + dt.timedelta(days=7 - today.weekday() + values[0])
+    number, month, year = values
+    try:
+        date = dt.date(year or today.year, month, number)
+        return date if year or date >= today else date.replace(year=today.year + 1)
+    except ValueError:
+        return None
 
 
 def parse_context_from_message(message: str) -> Dict[str, Any]:
@@ -457,17 +590,32 @@ def parse_context_from_message(message: str) -> Dict[str, Any]:
     if "night_food" not in cats and _ASCII_PHO.search(lower):
         cats.insert(0, "night_food")
 
+    kind = next((name for name, asked, _ in _KINDS if asked.search(lower)), None)
+    if {"night_food", "nightlife_cafe"}.intersection(cats):
+        kind = None  # "cà phê gần nhà thờ" asks for a café
+    if "heritage_night" in cats and start_h < 17.0:
+        cats.append("daytime_heritage")
+
     strict_categories = len(cats) > 0
     if not cats:
         cats = ["heritage_night", "night_food", "walking_market", "nightlife_cafe"]
 
+    # Day words say nothing about the place, yet "thứ hai" would match "Hai Bà Trưng"
+    text = unicodedata.normalize("NFC", message)
+    for pattern in (_DATE, _WEEKDAY, _NEXT_WEEK):
+        for match in reversed(list(pattern.finditer(text.lower()))):
+            text = text[: match.start()] + text[match.end():]
+    query_text = re.sub(r"\s+", " ", text).strip() if len(text) < len(message) else message
+
     return {
-        "query_text": message,
+        "query_text": query_text or message,
         "start_hour": start_h,
         "end_hour": end_h,
         "budget_vnd": budget,
         "strict_max_cost_vnd": strict_max_cost,
         "strict_categories": strict_categories,
+        "kind": kind,
+        "day": _parse_day(lower),
         "companion": companion,
         "weather": weather,
         "preferred_categories": cats,
@@ -478,8 +626,11 @@ def parse_context_from_message(message: str) -> Dict[str, Any]:
 def categories_from_text(text: str) -> List[str]:
     """Kinds of places a free-text wish names; every evening kind when it names none."""
     ctx = parse_context_from_message(text)
-    if ctx["strict_categories"]:
-        return ctx["preferred_categories"]
+    lower = _normalize_message(text)
+    named = ctx["preferred_categories"] if ctx["strict_categories"] else []
+    named = named + [_KIND_CATEGORY[kind] for kind, asked, _ in _KINDS if kind in _KIND_CATEGORY and asked.search(lower)]
+    if named:
+        return list(dict.fromkeys(named))
     return ["heritage_night", "culture_art", "walking_market", "night_food", "nightlife_cafe", "scenic_view"]
 
 
@@ -533,12 +684,13 @@ def _merge_context(previous: Dict[str, Any], message: str, shown: List[Dict[str,
         merged.update(start_hour=new["start_hour"], end_hour=new["end_hour"])
     if (new["budget_vnd"], new["strict_max_cost_vnd"]) != (blank["budget_vnd"], blank["strict_max_cost_vnd"]):
         merged.update(budget_vnd=new["budget_vnd"], strict_max_cost_vnd=new["strict_max_cost_vnd"])
-    for field in ("companion", "weather", "preferred_district"):
+    for field in ("day", "companion", "weather", "preferred_district"):
         if new[field] != blank[field]:
             merged[field] = new[field]
-    if new["strict_categories"]:
+    if new["strict_categories"] or new["kind"]:
         merged.update(
-            strict_categories=True, preferred_categories=new["preferred_categories"], query_text=message
+            strict_categories=new["strict_categories"], preferred_categories=new["preferred_categories"],
+            kind=new["kind"], query_text=message,
         )
     else:
         merged["query_text"] = f"{previous['query_text']} {message}"[-800:]
@@ -554,7 +706,7 @@ def _is_follow_up(message: str) -> bool:
         return True
     ctx, blank = parse_context_from_message(message), parse_context_from_message("")
     adds_something = any(ctx[k] != blank[k] for k in ctx if k != "query_text")
-    return adds_something and not ctx["strict_categories"] and len(lower.split()) <= 6
+    return adds_something and not ctx["strict_categories"] and not ctx["kind"] and len(lower.split()) <= 6
 
 
 def resolve_context(
@@ -608,7 +760,7 @@ _TEXT = {
         "nếu có, ví dụ: “10 giờ tối ăn phở gần Hồ Gươm, dưới 80k”.",
         "thanks": "Không có gì, chúc bạn một buổi tối vui ở Hà Nội! Cần thêm chỗ nào thì cứ hỏi mình nhé.",
         "about": "Mình gợi ý chỗ ăn, uống, xem và dạo chơi buổi tối ở Hà Nội theo giờ, khu vực, số tiền và người đi "
-        "cùng. Có gợi ý rồi, bạn bấm “Lập lịch trình” để mình xếp thành một tuyến đi.",
+        "cùng. Có gợi ý rồi, bạn bấm “Lập lịch trình từ câu hỏi này” để mình xếp thành một tuyến đi.",
         "off_topic": "Chuyện này mình không rành. Mình chỉ giúp được việc tìm chỗ ăn, uống, xem và dạo chơi buổi tối "
         "ở Hà Nội. Bạn thử hỏi “tối nay đi đâu chơi?” nhé.",
         "unknown": "Mình chưa có địa điểm nào khớp với câu này. Bạn thử nói rõ hơn món ăn, loại hình hoặc khu vực, "
@@ -619,7 +771,7 @@ _TEXT = {
         "have one, for example: “pho near Hoan Kiem at 10pm under 80k”.",
         "thanks": "You're welcome, have a great evening in Hanoi! Just ask if you need another place.",
         "about": "I suggest places to eat, drink, see and stroll in Hanoi in the evening, based on time, area, budget "
-        "and company. Then press “Lập lịch trình” to turn them into a route.",
+        "and company. Then press “Plan an evening from this” to turn them into a route.",
         "off_topic": "I can't help with that. I only know places to eat, drink, see and stroll in Hanoi in the "
         "evening. Try “where should I go tonight?”.",
         "unknown": "I have no place that matches this. Try naming a dish, a kind of place or an area, for example: "
@@ -638,6 +790,29 @@ def _area_label(area: str, vi: bool) -> str:
     return f"khu {area}" if vi else area
 
 
+_DAY_NAMES = {
+    "vi": ("thứ Hai", "thứ Ba", "thứ Tư", "thứ Năm", "thứ Sáu", "thứ Bảy", "Chủ nhật"),
+    "en": ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"),
+}
+
+
+def closing_days_text(week: Optional[Week], lang: str) -> str:
+    """"nghỉ thứ Hai", "chỉ mở thứ Sáu, thứ Bảy", or "" when open daily or unknown."""
+    if not week or all(week):
+        return ""
+    names, vi = _DAY_NAMES[lang], lang == "vi"
+    is_open = [names[d] for d in range(7) if week[d]]
+    shut = [names[d] for d in range(7) if not week[d]]
+    if len(shut) <= 3:
+        return f"{'nghỉ' if vi else 'closed on'} {', '.join(shut)}"
+    return f"{'chỉ mở' if vi else 'only open on'} {', '.join(is_open)}"
+
+
+def _date_text(date: dt.date, lang: str) -> str:
+    name = _DAY_NAMES[lang][date.weekday()]
+    return f"{name} ngày {date.day} tháng {date.month}" if lang == "vi" else f"{name} {date.day} {date:%B}"
+
+
 def _vnd(amount: int, lang: str) -> str:
     return f"{amount:,}".replace(",", ".") + "đ" if lang == "vi" else f"{amount:,} VND"
 
@@ -650,6 +825,31 @@ class RAGTourismAssistant:
         self, ctx: Dict[str, Any], pois: List[Dict[str, Any]]
     ) -> Tuple[List[Dict[str, Any]], Tuple[str, ...]]:
         """Return (results, relaxed constraints) for the strictest step that finds anything."""
+        kind = ctx.get("kind")
+        if kind:
+            found = self._search({**ctx, "strict_categories": False}, [p for p in pois if _is_kind(p, kind)])
+            results, relaxed = found
+            if results and not (relaxed and ctx["strict_categories"]) and len(results) < _MAX_RESULTS:
+                # Too few of that kind: add the closest alternatives, then the ones closed at that time
+                ids = {item["poi"]["id"] for item in results}
+                rest = [p for p in pois if p["id"] not in ids]
+                more: List[Dict[str, Any]] = []
+                if ctx["strict_categories"]:
+                    more, more_relaxed = self._search(ctx, rest)
+                    more = [] if more_relaxed else more
+                else:
+                    more = self.recommender.recommend(
+                        ctx=ctx, top_k=_MAX_RESULTS, max_cost_vnd=ctx["strict_max_cost_vnd"],
+                        pois=[p for p in rest if _is_kind(p, kind) and in_area(p, ctx["preferred_district"])],
+                    )
+                results = (results + more)[:_MAX_RESULTS]
+            if results:
+                return results, relaxed
+        return self._search(ctx, pois)
+
+    def _search(
+        self, ctx: Dict[str, Any], pois: List[Dict[str, Any]]
+    ) -> Tuple[List[Dict[str, Any]], Tuple[str, ...]]:
         max_cost = ctx["strict_max_cost_vnd"]
         district = ctx["preferred_district"]
         for relaxed in _RELAXATION_STEPS:
@@ -681,15 +881,30 @@ class RAGTourismAssistant:
         return [], ()
 
     def retrieve(
-        self, message: str, pois: List[Dict[str, Any]], history: Optional[List[Dict[str, Any]]] = None
+        self,
+        message: str,
+        pois: List[Dict[str, Any]],
+        history: Optional[List[Dict[str, Any]]] = None,
+        today: Optional[dt.date] = None,
     ) -> Tuple[Dict[str, Any], List[Dict[str, Any]], Tuple[str, ...], int]:
         """Return (context, places to show, relaxed constraints, how many of them the user named)."""
         ctx, already_shown = resolve_context(message, history or [], pois)
-        fresh = [p for p in pois if p["id"] not in already_shown]
+        date = _resolve_day(ctx["day"], today)
+        ctx["date"] = date and date.isoformat()
+        pois = [on_date(p, date, ctx["start_hour"], ctx["end_hour"]) if date else with_week(p) for p in pois]
+        fresh = [p for p in pois if p["id"] not in already_shown and not p.get("closed_day")]
         retrieved, relaxed = self._retrieve(ctx, fresh)
 
         # A place the user names always comes first, even if it is closed or over budget then
         mentioned = find_mentioned_pois(message, pois)
+        if {"night_food", "nightlife_cafe"}.intersection(ctx["preferred_categories"]) and ctx["strict_categories"]:
+            # "ăn ở phố Chùa Láng": a closed pagoda is only the landmark here
+            mentioned = [
+                p for p in mentioned
+                if p["category"] in ctx["preferred_categories"]
+                or not p.get("closed_day")
+                and poi_open_overlap(ctx["start_hour"], ctx["end_hour"], p["open_hour"], p["close_hour"]) >= 0.45
+            ]
         named: List[Dict[str, Any]] = []
         if mentioned:
             named = self.recommender.recommend(ctx=ctx, pois=mentioned, top_k=2, include_minor=True)
@@ -701,7 +916,7 @@ class RAGTourismAssistant:
             overlap = poi_open_overlap(
                 ctx["start_hour"], ctx["end_hour"], float(p["open_hour"]), float(p["close_hour"])
             )
-            item["open_in_window"] = overlap >= 0.45
+            item["open_in_window"] = overlap >= 0.45 and not p.get("closed_day")
         return ctx, retrieved, relaxed, len(named)
 
     def _small_talk(self, message: str, request: str, pois: List[Dict[str, Any]], has_history: bool) -> Optional[str]:
@@ -712,7 +927,7 @@ class RAGTourismAssistant:
         if _ABOUT_ASSISTANT.search(lower):
             return "about"
         ctx, blank = parse_context_from_message(request), parse_context_from_message("")
-        if ctx["strict_categories"] or find_mentioned_pois(request, pois):
+        if ctx["strict_categories"] or ctx["kind"] or find_mentioned_pois(request, pois):
             return None
         if _OFF_TOPIC.search(lower):
             return "off_topic"
@@ -741,6 +956,12 @@ class RAGTourismAssistant:
                 f"không có lựa chọn nào trong mức {_vnd(max_cost, lang)} nên đã nới ngân sách" if vi
                 else f"nothing within {_vnd(max_cost, lang)}, so pricier options are included"
             )
+        holiday = ctx.get("date") and holiday_on(dt.date.fromisoformat(ctx["date"]))
+        if holiday:
+            notes.append(
+                "hôm đó là dịp lễ, nhiều nơi nghỉ hoặc đổi giờ, bạn nên gọi trước" if vi
+                else "it is a public holiday, so many places close or change their hours; call first"
+            )
         if "category" in relaxed:
             notes.append("đã mở rộng sang loại hình khác" if vi else "other kinds of venues are included")
         return notes
@@ -756,7 +977,12 @@ class RAGTourismAssistant:
         else:
             cost = f"{'khoảng' if vi else 'about'} {_vnd(p['avg_cost_vnd'], lang)}"
         closed = ""
-        if not item["open_in_window"]:
+        days = closing_days_text(p.get("week"), lang)
+        if days:
+            hours += f", {days}"
+        if p.get("closed_day"):
+            closed = " **(đóng cửa ngày bạn hỏi)**" if vi else " **(closed on the day you asked about)**"
+        elif not item["open_in_window"]:
             closed = " **(đóng cửa trong khung giờ bạn hỏi)**" if vi else " **(closed at the time you asked about)**"
         name = p["name"] if vi else p.get("name_en") or p["name"]
         return f"**{name}** ({_area_label(p['ward'], vi)}): {hours}, {cost}{closed}"
@@ -771,6 +997,8 @@ class RAGTourismAssistant:
             return text, text
         window = f"{_clock(ctx['start_hour'])}–{_clock(ctx['end_hour'])}"
         conditions = [f"khoảng **{window}**" if vi else f"**{window}**"]
+        if ctx.get("date") and ctx["day"] != ("in", 0):
+            conditions.insert(0, f"**{_date_text(dt.date.fromisoformat(ctx['date']), lang)}**")
         if ctx["preferred_district"] != "all":
             conditions.append(f"{'ở' if vi else 'in'} **{_area_label(ctx['preferred_district'], vi)}**")
         max_cost = ctx["strict_max_cost_vnd"]
@@ -782,6 +1010,11 @@ class RAGTourismAssistant:
         others = len(places) - named
         if named:
             intro = ". ".join(self._describe(item, lang) for item in places[:named]) + "."
+            if ctx.get("date") and any(item["poi"]["week"] is None for item in places[:named]):
+                intro += (
+                    " Mình chưa rõ ngày nghỉ của nơi này, bạn nên gọi trước." if vi
+                    else " I don't know its closing days, so call first."
+                )
             if others:
                 intro += " Bạn có thể xem thêm:" if vi else " You could also consider:"
         elif vi:
@@ -799,7 +1032,9 @@ class RAGTourismAssistant:
         pois: List[Dict[str, Any]],
         lang: str | None = None,
         history: Optional[List[Dict[str, Any]]] = None,
+        today: Optional[dt.date] = None,
     ) -> Dict[str, Any]:
+        """`today` lets questions such as "thứ hai có mở không" leave out places closed on that day."""
         detected = lang if lang in ("vi", "en") else detect_language(message)
         history = history or []
         request = _strip_social(message)
@@ -817,7 +1052,7 @@ class RAGTourismAssistant:
                 "mode": "small_talk",
             }
 
-        ctx, places, relaxed, named = self.retrieve(request, pois, history)
+        ctx, places, relaxed, named = self.retrieve(request, pois, history, today)
         notes = self._notes(ctx, relaxed, detected)
         written = claude_writer.write_answer(message, detected, places, notes, history)
         if written:

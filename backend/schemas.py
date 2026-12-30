@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from typing import Annotated, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+
+from data.opening_days import parse_week
 
 CategoryType = Literal[
     "heritage_night",
@@ -21,6 +24,20 @@ TagType = Annotated[str, Field(min_length=1, max_length=60)]
 CompanionType = Literal["solo", "couple", "friends", "family"]
 WeatherType = Literal["clear", "cool", "rainy"]
 TransportType = Literal["walk", "motorbike", "car"]
+VisitDate = Annotated[Optional[dt.date], Field(description="Day of the visit; without it, opening days are ignored")]
+
+
+def _readable_week(text: Optional[str]) -> Optional[str]:
+    if text and parse_week(text) is None:
+        raise ValueError("Lịch mở cửa phải viết như trên OpenStreetMap, ví dụ: Tu-Su 08:00-17:00.")
+    return text
+
+
+WeeklyHours = Annotated[
+    Optional[str],
+    Field(max_length=300, description="As in OpenStreetMap, e.g. 'Tu-Su 08:00-17:00'; empty: days unknown"),
+    AfterValidator(_readable_week),
+]
 
 
 class POICreate(BaseModel):
@@ -35,6 +52,7 @@ class POICreate(BaseModel):
     lon: float = Field(..., ge=105.70, le=105.98)
     open_hour: float = Field(default=18.0, ge=0.0, le=24.0)
     close_hour: float = Field(default=23.0, ge=0.5, le=30.0)
+    weekly_hours: WeeklyHours = None
     is_night_economy: bool = True
     avg_cost_vnd: int = Field(default=100000, ge=0, le=10_000_000)
     duration_min: int = Field(default=60, ge=15, le=240)
@@ -58,6 +76,7 @@ class POIUpdate(BaseModel):
     lon: Optional[float] = Field(default=None, ge=105.70, le=105.98)
     open_hour: Optional[float] = Field(default=None, ge=0.0, le=24.0)
     close_hour: Optional[float] = Field(default=None, ge=0.5, le=30.0)
+    weekly_hours: WeeklyHours = None
     is_night_economy: Optional[bool] = None
     avg_cost_vnd: Optional[int] = Field(default=None, ge=0, le=10_000_000)
     duration_min: Optional[int] = Field(default=None, ge=15, le=240)
@@ -85,6 +104,7 @@ class RecommendRequest(BaseModel):
     top_k: int = Field(default=10, ge=1, le=50)
     only_night_economy: bool = False
     enforce_open_window: bool = False
+    date: VisitDate = None
 
 
 class OptimizeItineraryRequest(BaseModel):
@@ -106,6 +126,24 @@ class OptimizeItineraryRequest(BaseModel):
     start_lat: float = Field(default=21.0313, ge=20.90, le=21.15)
     start_lon: float = Field(default=105.8520, ge=105.70, le=105.98)
     only_night_economy: bool = False
+    date: VisitDate = None
+    stop_ids: List[str] = Field(
+        default_factory=list, max_length=8, description="Plan exactly these places instead of choosing them"
+    )
+    keep_order: bool = Field(default=False, description="Visit stop_ids in the given order")
+
+
+class StopOptionsRequest(OptimizeItineraryRequest):
+    stop_ids: List[str] = Field(..., min_length=1, max_length=8)
+    replace_id: Optional[str] = Field(default=None, description="The stop to replace; empty to add one more")
+
+
+class ReportCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    poi_id: str = Field(..., min_length=1, max_length=80)
+    kind: Literal["closed", "hours", "location", "other"]
+    note: str = Field(default="", max_length=300)
 
 
 class ChatTurn(BaseModel):

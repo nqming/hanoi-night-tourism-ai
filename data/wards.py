@@ -21,6 +21,13 @@ AREA_WARDS: Dict[str, List[str]] = {
     "Đống Đa": ["Đống Đa", "Kim Liên", "Văn Miếu - Quốc Tử Giám", "Láng", "Ô Chợ Dừa"],
     "Hai Bà Trưng": ["Hai Bà Trưng", "Vĩnh Tuy", "Bạch Mai"],
     "Cầu Giấy": ["Cầu Giấy", "Nghĩa Đô", "Yên Hòa"],
+    "Từ Liêm": [
+        "Từ Liêm", "Xuân Phương", "Tây Mỗ", "Đại Mỗ", "Xuân Đỉnh", "Đông Ngạc", "Phú Diễn", "Tây Tựu", "Thượng Cát",
+    ],
+    "Thanh Xuân": ["Thanh Xuân", "Khương Đình", "Phương Liệt"],
+    "Hoàng Mai": ["Hoàng Mai", "Tương Mai", "Định Công", "Hoàng Liệt", "Yên Sở", "Lĩnh Nam", "Vĩnh Hưng"],
+    "Long Biên": ["Long Biên", "Bồ Đề", "Việt Hưng", "Phúc Lợi"],
+    "Hà Đông": ["Hà Đông", "Dương Nội", "Kiến Hưng", "Phú Lương", "Yên Nghĩa"],
 }
 _AREA_OF_WARD = {ward: area for area, wards in AREA_WARDS.items() for ward in wards}
 

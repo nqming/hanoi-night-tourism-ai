@@ -2,16 +2,20 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Hanoi Night-Tourism AI | Lên lịch đi chơi tối ở Hà Nội</title>
   <meta name="description" content="Gợi ý chỗ ăn, chỗ chơi và lập lịch trình buổi tối ở Hà Nội theo giờ, ngân sách và sở thích." />
+  <meta name="theme-color" content="#0d5c4b" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#0a3b31" media="(prefers-color-scheme: dark)" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f6c445'/%3E%3Cpath d='M12 26V13a4 4 0 0 1 8 0v13z' fill='%2314231f'/%3E%3Cpath d='M5 12h6v14H5zM21 12h6v14h-6z' fill='%230d5c4b'/%3E%3C/svg%3E" />
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Phudu:wght@700;800&display=swap" rel="stylesheet" />
 
-  <!-- Tailwind CSS -->
+  <!-- Tailwind CSS: layout helpers only, colours and components live in styles.css -->
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/static/theme.js"></script>
 
   <!-- Leaflet Maps -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -25,74 +29,73 @@
 
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
-<body class="antialiased selection:bg-amber-500/30 selection:text-amber-200">
+<body>
 
-  <!-- Header -->
-  <header class="sticky top-0 z-40 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-xl">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3">
-      <div class="flex items-center gap-3 min-w-0">
-        <div class="shrink-0 w-9 h-9 rounded-xl bg-gradient-to-br from-amber-400 to-orange-600 flex items-center justify-center text-slate-950 shadow-lg shadow-amber-500/25">
-          <i class="fa-solid fa-moon text-lg"></i>
-        </div>
-        <div class="min-w-0">
-          <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-white leading-tight">
-            Hanoi <span class="text-amber-400">Night-Tourism AI</span>
-          </h1>
-          <p class="hidden sm:block text-xs text-slate-400">Tối nay ở Hà Nội: ăn gì, xem gì, đi đường nào</p>
-        </div>
-      </div>
-      <span id="health-pill" class="shrink-0 inline-flex items-center gap-1.5 text-xs px-3 py-1 rounded-full bg-slate-800/70 border border-slate-700 text-slate-300">
-        <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span><span>Đang kết nối...</span>
-      </span>
+  <header class="site-header">
+    <div class="wrap">
+      <h1 class="brand">Hanoi <b>Night-Tourism AI</b></h1>
+      <nav class="nav" aria-label="Các mục chính">
+        <button type="button" data-tab="planner" class="nav-tab" aria-current="page"><i class="fa-solid fa-route" aria-hidden="true"></i><span>Lịch trình</span></button>
+        <button type="button" data-tab="pois" class="nav-tab"><i class="fa-solid fa-map-location-dot" aria-hidden="true"></i><span>Địa điểm</span></button>
+        <button type="button" data-tab="chat" class="nav-tab"><i class="fa-solid fa-comments" aria-hidden="true"></i><span>Hỏi trợ lý</span></button>
+        <button type="button" data-tab="analytics" class="nav-tab"><i class="fa-solid fa-chart-simple" aria-hidden="true"></i><span>Về mô hình</span></button>
+      </nav>
+      <span id="health-pill" class="health" role="status">Đang kết nối...</span>
+      <button type="button" id="btn-language" class="btn btn-header btn-small" lang="en"><i class="fa-solid fa-globe" aria-hidden="true"></i><span>English</span></button>
     </div>
-
-    <nav class="max-w-7xl mx-auto px-2 sm:px-6 pb-2 grid grid-cols-4 gap-1 sm:flex sm:gap-2" role="tablist" aria-label="Các mục chính">
-      <button data-tab="planner" role="tab" aria-selected="true" class="nav-tab active"><i class="fa-solid fa-route"></i><span>Lịch trình</span></button>
-      <button data-tab="pois" role="tab" aria-selected="false" class="nav-tab"><i class="fa-solid fa-map-location-dot"></i><span>Địa điểm</span></button>
-      <button data-tab="chat" role="tab" aria-selected="false" class="nav-tab"><i class="fa-solid fa-comments"></i><span>Hỏi trợ lý</span></button>
-      <button data-tab="analytics" role="tab" aria-selected="false" class="nav-tab"><i class="fa-solid fa-chart-line"></i><span>Về mô hình</span></button>
-    </nav>
   </header>
 
-  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-5">
+  <main>
 
     <!-- ==================== TAB 1: PLANNER & MAP ==================== -->
-    <section id="tab-planner" class="tab-panel space-y-5">
-      <div class="flex flex-wrap items-center gap-2">
-        <span class="text-sm text-slate-300 mr-1">Chọn nhanh:</span>
-        <button type="button" class="preset-btn" data-preset="heritage_food">🏛️ Di sản & ẩm thực</button>
-        <button type="button" class="preset-btn" data-preset="sleepless">🌙 Đi khuya 21h–02h</button>
-        <button type="button" class="preset-btn" data-preset="romantic">✨ Hẹn hò</button>
-        <button type="button" class="preset-btn" data-preset="rainy">🌧️ Trời mưa</button>
-        <button type="button" class="preset-btn" data-preset="budget">🎒 Ăn đêm dưới 150k</button>
+    <section id="tab-planner" class="tab-panel">
+      <div class="band">
+        <div class="wrap">
+          <div class="band-text">
+            <h2 class="title">Tối nay ở Hà Nội mình đi đâu?</h2>
+            <div class="scroller mt-3" role="group" aria-label="Chọn nhanh một kiểu buổi tối">
+              <button type="button" class="chip preset-btn" data-preset="heritage_food"><i class="fa-solid fa-landmark" aria-hidden="true"></i>Di sản và ẩm thực</button>
+              <button type="button" class="chip preset-btn" data-preset="sleepless"><i class="fa-solid fa-moon" aria-hidden="true"></i>Đi khuya 21h–02h</button>
+              <button type="button" class="chip preset-btn" data-preset="romantic"><i class="fa-solid fa-heart" aria-hidden="true"></i>Hẹn hò</button>
+              <button type="button" class="chip preset-btn" data-preset="rainy"><i class="fa-solid fa-umbrella" aria-hidden="true"></i>Trời mưa</button>
+              <button type="button" class="chip preset-btn" data-preset="budget"><i class="fa-solid fa-bowl-food" aria-hidden="true"></i>Ăn đêm dưới 150k</button>
+            </div>
+          </div>
+          <img src="/static/hanoi-houses.svg" alt="" width="452" height="112" />
+        </div>
       </div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <form id="planner-form" class="lg:col-span-4 glass-card rounded-2xl p-4 sm:p-5 space-y-4" novalidate>
+      <div class="wrap planner pt-5">
+        <form id="planner-form" class="card card-pad form-stack" novalidate>
           <div>
-            <label for="start-address-input" class="field-label">Bạn đi từ đâu?</label>
-            <div class="flex gap-1.5">
-              <input id="start-address-input" type="text" value="Hồ Hoàn Kiếm, Hà Nội" placeholder="Tên đường, địa chỉ hoặc địa điểm" autocomplete="off" class="field flex-1 min-w-0" />
-              <button type="button" id="btn-search-start" class="btn-soft" aria-label="Tìm địa chỉ này"><i class="fa-solid fa-magnifying-glass"></i></button>
+            <label for="start-address-input" class="label">Bạn đi từ đâu?</label>
+            <div class="flex gap-2">
+              <input id="start-address-input" type="text" value="Hồ Hoàn Kiếm, Hà Nội" placeholder="Tên đường, địa chỉ hoặc địa điểm" autocomplete="off" aria-describedby="start-location-status" class="field" />
+              <button type="button" id="btn-search-start" class="btn btn-secondary btn-icon" aria-label="Tìm địa chỉ này" title="Tìm địa chỉ này"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i></button>
             </div>
-            <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-xs">
-              <button type="button" id="btn-gps-start" class="text-cyan-300 hover:underline"><i class="fa-solid fa-location-arrow mr-1"></i>Vị trí của tôi</button>
-              <button type="button" id="btn-pick-map-start" class="text-cyan-300 hover:underline"><i class="fa-solid fa-map-pin mr-1"></i>Chọn trên bản đồ</button>
+            <div class="flex flex-wrap -ml-2.5 mt-1">
+              <button type="button" id="btn-gps-start" class="btn btn-quiet btn-small"><i class="fa-solid fa-location-arrow" aria-hidden="true"></i>Vị trí của tôi</button>
+              <button type="button" id="btn-pick-map-start" class="btn btn-quiet btn-small" aria-pressed="false"><i class="fa-solid fa-map-pin" aria-hidden="true"></i>Chọn trên bản đồ</button>
             </div>
-            <p id="start-location-status" class="text-xs text-slate-400 mt-1.5" role="status"></p>
+            <p id="start-location-status" class="hint" role="status"></p>
             <input id="input-start-lat" type="hidden" value="21.0313" />
             <input id="input-start-lon" type="hidden" value="105.8520" />
           </div>
 
           <div>
-            <label for="input-query" class="field-label">Bạn thích gì?</label>
-            <textarea id="input-query" rows="3" maxlength="500" class="field w-full" placeholder="Ví dụ: ăn phở, nghe nhạc sống rồi dạo phố cổ">khám phá tour đêm di tích lịch sử, thưởng thức ẩm thực phố cổ và dạo phố đi bộ Hà Nội</textarea>
+            <label for="input-query" class="label">Bạn thích gì?</label>
+            <textarea id="input-query" rows="3" maxlength="500" class="field" placeholder="Ví dụ: ăn phở, nghe nhạc sống rồi dạo phố cổ">khám phá tour đêm di tích lịch sử, thưởng thức ẩm thực phố cổ và dạo phố đi bộ Hà Nội</textarea>
           </div>
 
-          <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label for="input-date" class="label label-row"><span>Ngày đi</span><output id="date-label" for="input-date"></output></label>
+            <input id="input-date" type="date" required class="field" />
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
             <div>
-              <label for="input-start" class="field-label">Từ lúc</label>
-              <select id="input-start" class="field w-full">
+              <label for="input-start" class="label">Từ lúc</label>
+              <select id="input-start" class="field">
                 <option value="14">14:00 (chiều)</option>
                 <option value="16">16:00 (chiều)</option>
                 <option value="17.5" selected>17:30</option>
@@ -104,8 +107,8 @@
               </select>
             </div>
             <div>
-              <label for="input-end" class="field-label">Đến lúc</label>
-              <select id="input-end" class="field w-full">
+              <label for="input-end" class="label">Đến lúc</label>
+              <select id="input-end" class="field">
                 <option value="21.5">21:30</option>
                 <option value="22.5">22:30</option>
                 <option value="23.5" selected>23:30</option>
@@ -117,39 +120,33 @@
             </div>
           </div>
 
+          <p id="weather-note" class="hint weather" role="status"></p>
+
           <div>
-            <label for="input-budget" class="field-label flex justify-between">
-              <span>Ngân sách mỗi người</span><span id="budget-label" class="text-amber-400 font-bold">550.000đ</span>
-            </label>
-            <input id="input-budget" type="range" min="50000" max="1500000" step="25000" value="550000" class="w-full accent-amber-400" />
+            <label for="input-budget" class="label label-row"><span>Ngân sách mỗi người</span><output id="budget-label" for="input-budget" class="num">550.000đ</output></label>
+            <input id="input-budget" type="range" min="50000" max="1500000" step="25000" value="550000" />
           </div>
 
-          <details id="more-options" class="glass-sub rounded-xl px-3 py-2.5">
-            <summary class="cursor-pointer text-sm font-medium text-slate-200">Tùy chọn thêm <span id="more-summary" class="text-xs font-normal text-slate-400"></span></summary>
-            <div class="space-y-3.5 pt-3">
-              <div>
-                <span class="field-label">Chỉ đi những loại này (bỏ trống: theo điều bạn viết ở trên)</span>
-                <div id="category-chips" class="flex flex-wrap gap-1.5">
-                  <button type="button" class="chip-btn" data-cat="heritage_night">🏛️ Di sản đêm</button>
-                  <button type="button" class="chip-btn" data-cat="night_food">🍜 Ăn uống</button>
-                  <button type="button" class="chip-btn" data-cat="walking_market">🏮 Phố đi bộ, chợ</button>
-                  <button type="button" class="chip-btn" data-cat="nightlife_cafe">🍸 Cafe, bar, nhạc</button>
-                  <button type="button" class="chip-btn" data-cat="culture_art">🎭 Nghệ thuật</button>
-                  <button type="button" class="chip-btn" data-cat="scenic_view">🌉 Ngắm cảnh</button>
-                </div>
+          <details id="more-options" class="more">
+            <summary><span>Tùy chọn thêm <span id="more-summary" class="hint block font-normal"></span></span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
+            <div class="form-stack py-3">
+              <div role="group" aria-labelledby="cats-label">
+                <span id="cats-label" class="label">Ưu tiên những loại này</span>
+                <div id="category-chips" class="flex flex-wrap gap-2"></div>
+                <p class="hint mt-1.5">Bỏ trống thì đi theo điều bạn viết ở trên.</p>
               </div>
-              <div class="grid grid-cols-2 gap-2.5">
+              <div class="grid grid-cols-2 gap-3">
                 <div>
-                  <label for="input-transport" class="field-label">Đi bằng</label>
-                  <select id="input-transport" class="field w-full">
+                  <label for="input-transport" class="label">Đi bằng</label>
+                  <select id="input-transport" class="field">
                     <option value="motorbike" selected>Xe máy</option>
                     <option value="walk">Đi bộ</option>
                     <option value="car">Ô tô</option>
                   </select>
                 </div>
                 <div>
-                  <label for="input-companion" class="field-label">Đi cùng</label>
-                  <select id="input-companion" class="field w-full">
+                  <label for="input-companion" class="label">Đi cùng</label>
+                  <select id="input-companion" class="field">
                     <option value="friends" selected>Bạn bè</option>
                     <option value="couple">Người yêu</option>
                     <option value="family">Gia đình</option>
@@ -157,16 +154,17 @@
                   </select>
                 </div>
                 <div>
-                  <label for="input-weather" class="field-label">Thời tiết</label>
-                  <select id="input-weather" class="field w-full">
-                    <option value="clear" selected>Trời đẹp</option>
+                  <label for="input-weather" class="label">Thời tiết</label>
+                  <select id="input-weather" class="field">
+                    <option value="auto" selected>Theo dự báo</option>
+                    <option value="clear">Trời đẹp</option>
                     <option value="cool">Mát mẻ</option>
                     <option value="rainy">Mưa</option>
                   </select>
                 </div>
                 <div>
-                  <label for="input-district" class="field-label">Khu vực</label>
-                  <select id="input-district" class="field w-full">
+                  <label for="input-district" class="label">Khu vực</label>
+                  <select id="input-district" class="field">
                     <option value="all" selected>Toàn Hà Nội</option>
                     <optgroup label="Khu quen gọi (gồm nhiều phường)">
                       <option value="Hoàn Kiếm">Khu Hoàn Kiếm</option>
@@ -175,194 +173,196 @@
                       <option value="Đống Đa">Khu Đống Đa</option>
                       <option value="Hai Bà Trưng">Khu Hai Bà Trưng</option>
                       <option value="Cầu Giấy">Khu Cầu Giấy</option>
+                      <option value="Từ Liêm">Khu Từ Liêm</option>
+                      <option value="Thanh Xuân">Khu Thanh Xuân</option>
+                      <option value="Hoàng Mai">Khu Hoàng Mai</option>
+                      <option value="Long Biên">Khu Long Biên</option>
+                      <option value="Hà Đông">Khu Hà Đông</option>
                     </optgroup>
                     <optgroup label="Phường, xã" data-wards></optgroup>
                   </select>
                 </div>
               </div>
               <div>
-                <label for="input-stops" class="field-label flex justify-between">
-                  <span>Số điểm dừng tối đa</span><span id="stops-label" class="text-cyan-400 font-bold">4 điểm</span>
-                </label>
-                <input id="input-stops" type="range" min="2" max="6" step="1" value="4" class="w-full accent-cyan-400" />
+                <label for="input-stops" class="label label-row"><span>Số điểm dừng tối đa</span><output id="stops-label" for="input-stops" class="num">4 điểm</output></label>
+                <input id="input-stops" type="range" min="2" max="6" step="1" value="4" />
               </div>
-              <label class="flex items-center gap-2 text-sm text-slate-300 cursor-pointer">
-                <input id="input-night-only" type="checkbox" class="accent-amber-400" />
-                <span>Chỉ chọn nơi hoạt động buổi tối</span>
-              </label>
+              <label class="check"><input id="input-night-only" type="checkbox" /><span>Chỉ chọn nơi hoạt động buổi tối</span></label>
             </div>
           </details>
 
-          <button id="btn-optimize" type="submit" class="btn-primary w-full py-3 rounded-xl text-sm flex items-center justify-center gap-2">
-            <i class="fa-solid fa-route"></i><span>Lập lịch trình</span>
-          </button>
+          <div class="form-submit">
+            <button id="btn-optimize" type="submit" class="btn btn-primary"><i class="fa-solid fa-route" aria-hidden="true"></i><span>Lập lịch trình</span></button>
+          </div>
         </form>
 
-        <div class="lg:col-span-8 glass-card rounded-2xl p-3 sm:p-4 flex flex-col gap-3">
-          <div id="hanoi-map"></div>
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div id="leg-color-legend" class="flex flex-wrap items-center gap-2 text-xs text-slate-200"></div>
-            <div class="flex flex-wrap items-center gap-2">
-              <button type="button" id="btn-toggle-baseline" class="btn-ghost" aria-pressed="false">So với tuyến chưa tối ưu</button>
-              <button type="button" id="btn-toggle-map-style" class="btn-ghost">Đổi nền sáng/tối</button>
+        <div id="itinerary-results" class="results">
+          <div class="card card-pad">
+            <h2 class="title">Lịch trình của bạn</h2>
+            <p id="itinerary-span-badge" class="num font-semibold mt-1 mb-3" role="status"></p>
+            <div id="stale-notice" class="note note-info mb-4 hidden">
+              <span>Bạn vừa đổi lựa chọn, lịch trình dưới đây chưa cập nhật.</span>
+              <button type="button" id="btn-refresh-plan" class="btn btn-primary btn-small">Cập nhật</button>
+            </div>
+            <div id="itinerary-actions" class="flex flex-wrap gap-2 mb-5 hidden">
+              <a id="link-full-route" href="#" target="_blank" rel="noopener" class="btn btn-secondary btn-small"><i class="fa-solid fa-diamond-turn-right" aria-hidden="true"></i>Mở tuyến trên Google Maps</a>
+              <button type="button" id="btn-share-plan" class="btn btn-secondary btn-small"><i class="fa-solid fa-share-nodes" aria-hidden="true"></i>Chia sẻ</button>
+              <button type="button" id="btn-save-plan" class="btn btn-secondary btn-small"><i class="fa-regular fa-bookmark" aria-hidden="true"></i>Lưu</button>
+              <button type="button" id="btn-copy-plan" class="btn btn-secondary btn-small"><i class="fa-regular fa-copy" aria-hidden="true"></i>Sao chép</button>
+            </div>
+            <div id="timeline-container"></div>
+            <div id="timeline-tools" class="flex flex-wrap gap-2 mt-4">
+              <button type="button" id="btn-add-stop" class="btn btn-secondary btn-small hidden"><i class="fa-solid fa-plus" aria-hidden="true"></i>Thêm điểm dừng</button>
+              <button type="button" id="btn-undo-plan" class="btn btn-quiet btn-small hidden"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i>Hoàn tác</button>
+              <button type="button" id="btn-saved-plans" class="btn btn-quiet btn-small hidden"><i class="fa-solid fa-bookmark" aria-hidden="true"></i><span></span></button>
+            </div>
+            <p class="hint mt-5">Dấu ~ là số ước tính, bạn nên kiểm tra lại trước khi đi.</p>
+          </div>
+
+          <div class="card map-card">
+            <div id="hanoi-map" role="region" aria-label="Bản đồ lịch trình"></div>
+            <div class="map-foot">
+              <div id="leg-color-legend" class="legs num"></div>
+              <div class="flex flex-wrap items-center gap-x-1 -ml-2.5">
+                <button type="button" id="btn-toggle-baseline" class="btn btn-quiet btn-small" aria-pressed="false">So với tuyến chưa tối ưu</button>
+                <button type="button" id="btn-toggle-map-style" class="btn btn-quiet btn-small">Đổi nền sáng/tối</button>
+              </div>
+              <details class="map-key"><summary>Các chấm nhỏ trên bản đồ là gì?</summary><ul id="map-key-list"></ul></details>
             </div>
           </div>
         </div>
       </div>
 
-      <div id="itinerary-results" class="grid grid-cols-1 lg:grid-cols-12 gap-5 scroll-mt-32">
-        <div class="lg:col-span-7 glass-card rounded-2xl p-4 sm:p-5">
-          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <h2 class="text-base font-bold text-amber-300">Lịch trình của bạn</h2>
-            <span id="itinerary-span-badge" class="text-xs px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">--</span>
-          </div>
-          <div id="stale-notice" class="hidden mb-3 p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/40 text-sm text-cyan-100 flex-wrap items-center justify-between gap-2">
-            <span>Bạn vừa đổi lựa chọn, lịch trình dưới đây chưa cập nhật.</span>
-            <button type="button" id="btn-refresh-plan" class="btn-soft">Cập nhật</button>
-          </div>
-          <div id="itinerary-actions" class="hidden flex-wrap gap-2 mb-4">
-            <a id="link-full-route" href="#" target="_blank" rel="noopener" class="btn-soft"><i class="fa-solid fa-diamond-turn-right mr-1.5"></i>Mở cả tuyến trên Google Maps</a>
-            <button type="button" id="btn-copy-plan" class="btn-soft"><i class="fa-regular fa-copy mr-1.5"></i>Sao chép lịch trình</button>
-          </div>
-          <div id="timeline-container" class="space-y-4"><p class="text-sm text-slate-400">Đang lập lịch trình...</p></div>
-          <p class="text-xs text-slate-400 mt-4">Dấu ~ là số ước tính, bạn nên kiểm tra lại trước khi đi.</p>
+      <div class="wrap grid grid-cols-1 lg:grid-cols-2 gap-5 mt-5">
+        <div class="card card-pad">
+          <h2 class="heading mb-1">Có thể bạn cũng thích</h2>
+          <ul id="top-recs-mini" class="picks"></ul>
         </div>
-
-        <div class="lg:col-span-5 space-y-5">
-          <div class="glass-card rounded-2xl p-4 sm:p-5">
-            <h2 class="text-base font-bold text-slate-100 mb-3">Có thể bạn cũng thích</h2>
-            <div id="top-recs-mini" class="space-y-2"></div>
-          </div>
-          <details open class="glass-card rounded-2xl p-4 sm:p-5">
-            <summary class="cursor-pointer text-base font-bold text-slate-100">So với cách chọn nơi nổi tiếng nhất</summary>
-            <p class="text-xs text-slate-400 mt-2 mb-3">Cách so sánh: lần lượt chọn nơi có điểm đánh giá cao nhất, không tính đường đi và sở thích.</p>
-            <div id="comparison-cards" class="grid grid-cols-2 gap-3 mb-4"></div>
-            <div class="overflow-x-auto">
-              <table class="w-full text-xs text-left border-collapse">
-                <thead>
-                  <tr class="border-b border-slate-700 text-slate-400">
-                    <th class="py-2 pr-2">Tiêu chí</th>
-                    <th class="py-2 px-2 text-right">Nổi tiếng nhất</th>
-                    <th class="py-2 pl-2 text-right text-amber-300">Lịch trình này</th>
-                  </tr>
-                </thead>
-                <tbody id="comparison-table-body" class="divide-y divide-slate-800/80 text-slate-200"></tbody>
-              </table>
-            </div>
-          </details>
+        <div class="card card-pad">
+          <h2 class="heading">So với cách chọn nơi nổi tiếng nhất</h2>
+          <p class="hint mt-1">Cách so sánh: lần lượt chọn nơi có điểm đánh giá cao nhất, không tính đường đi và sở thích.</p>
+          <p id="comparison-summary" class="font-semibold mt-3"></p>
+          <table class="table compare num mt-2">
+            <thead><tr><th scope="col">Tiêu chí</th><th scope="col" class="right">Nổi tiếng nhất</th><th scope="col" class="right">Lịch trình này</th><th scope="col" class="right">Chênh lệch</th></tr></thead>
+            <tbody id="comparison-table-body"></tbody>
+          </table>
         </div>
       </div>
     </section>
 
     <!-- ==================== TAB 2: PLACES & ADMIN ==================== -->
-    <section id="tab-pois" class="tab-panel hidden space-y-4">
-      <div class="glass-card rounded-2xl p-4 flex flex-wrap items-center gap-2.5">
-        <input id="poi-search" type="search" aria-label="Tìm địa điểm" placeholder="Tìm món ăn, tên quán, tên đường..." class="field flex-1 min-w-[200px]" />
-        <select id="poi-filter-cat" aria-label="Loại địa điểm" class="field">
-          <option value="all">Mọi loại</option>
-          <option value="heritage_night">Di sản đêm</option>
-          <option value="night_food">Ăn uống</option>
-          <option value="walking_market">Phố đi bộ, chợ</option>
-          <option value="nightlife_cafe">Cafe, bar, nhạc sống</option>
-          <option value="culture_art">Văn hóa, nghệ thuật</option>
-          <option value="scenic_view">Ngắm cảnh</option>
-          <option value="daytime_heritage">Di tích ban ngày</option>
-        </select>
-        <select id="poi-filter-dist" aria-label="Khu vực" class="field">
-          <option value="all">Mọi khu vực</option>
-          <optgroup label="Khu quen gọi (gồm nhiều phường)">
-            <option value="Hoàn Kiếm">Khu Hoàn Kiếm</option>
-            <option value="Ba Đình">Khu Ba Đình</option>
-            <option value="Tây Hồ">Khu Tây Hồ</option>
-            <option value="Đống Đa">Khu Đống Đa</option>
-            <option value="Hai Bà Trưng">Khu Hai Bà Trưng</option>
-            <option value="Cầu Giấy">Khu Cầu Giấy</option>
-          </optgroup>
-          <optgroup label="Phường, xã" data-wards></optgroup>
-        </select>
-        <label class="flex items-center gap-2 text-sm text-slate-300 cursor-pointer">
-          <input id="poi-filter-night" type="checkbox" class="accent-amber-400" /><span>Hoạt động buổi tối</span>
-        </label>
+    <section id="tab-pois" class="tab-panel wrap pt-5 hidden">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <h2 class="title">Địa điểm</h2>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" id="btn-open-reports" class="btn btn-secondary btn-small"><i class="fa-solid fa-flag" aria-hidden="true"></i>Báo cáo của khách (quản trị)</button>
+          <button type="button" id="btn-open-add-poi" class="btn btn-secondary btn-small"><i class="fa-solid fa-plus" aria-hidden="true"></i>Thêm địa điểm (quản trị)</button>
+        </div>
       </div>
 
-      <div class="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-400 px-1">
-        <span id="poi-count-label" role="status">Đang tải dữ liệu...</span>
-        <button type="button" id="btn-open-add-poi" class="btn-ghost"><i class="fa-solid fa-plus mr-1"></i>Thêm địa điểm (quản trị)</button>
+      <form id="poi-filters" class="filters mb-4" role="search">
+        <div class="filter-row">
+          <div class="search">
+            <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+            <input id="poi-search" type="search" aria-label="Tìm địa điểm" placeholder="Tìm món ăn, tên quán, tên đường..." class="field" />
+          </div>
+          <select id="poi-filter-dist" aria-label="Khu vực" class="field">
+            <option value="all">Mọi khu vực</option>
+            <optgroup label="Khu quen gọi (gồm nhiều phường)">
+              <option value="Hoàn Kiếm">Khu Hoàn Kiếm</option>
+              <option value="Ba Đình">Khu Ba Đình</option>
+              <option value="Tây Hồ">Khu Tây Hồ</option>
+              <option value="Đống Đa">Khu Đống Đa</option>
+              <option value="Hai Bà Trưng">Khu Hai Bà Trưng</option>
+              <option value="Cầu Giấy">Khu Cầu Giấy</option>
+              <option value="Từ Liêm">Khu Từ Liêm</option>
+              <option value="Thanh Xuân">Khu Thanh Xuân</option>
+              <option value="Hoàng Mai">Khu Hoàng Mai</option>
+              <option value="Long Biên">Khu Long Biên</option>
+              <option value="Hà Đông">Khu Hà Đông</option>
+            </optgroup>
+            <optgroup label="Phường, xã" data-wards></optgroup>
+          </select>
+          <label class="check"><input id="poi-filter-night" type="checkbox" /><span>Hoạt động buổi tối</span></label>
+        </div>
+        <div id="poi-filter-cat" class="scroller" role="radiogroup" aria-label="Loại địa điểm"></div>
+      </form>
+
+      <div class="flex flex-wrap items-center gap-x-3 mb-2" style="min-height: 38px">
+        <span id="poi-count-label" class="font-semibold num" role="status">Đang tải dữ liệu...</span>
+        <button type="button" data-clear-filters id="btn-clear-filters" class="btn btn-quiet btn-small hidden">Xóa bộ lọc</button>
       </div>
 
-      <div id="poi-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
-      <div class="text-center"><button type="button" id="btn-more-pois" class="btn-soft hidden">Xem thêm</button></div>
-      <p class="text-xs text-slate-400 px-1">Dữ liệu từ OpenStreetMap, Wikipedia và phần tự biên soạn. Dấu ~ là số ước tính, bạn nên kiểm tra lại trước khi đi.</p>
+      <div class="card">
+        <table id="poi-table" class="table places">
+          <thead><tr><th scope="col">Địa điểm</th><th scope="col">Loại</th><th scope="col">Giờ mở cửa</th><th scope="col" class="right">Giá một người</th><th scope="col">Thao tác</th></tr></thead>
+          <tbody id="poi-grid"></tbody>
+        </table>
+        <div id="poi-message"></div>
+      </div>
+      <div class="text-center mt-4"><button type="button" id="btn-more-pois" class="btn btn-secondary hidden">Xem thêm</button></div>
+      <p class="hint mt-4">Dữ liệu từ OpenStreetMap, Wikipedia và phần tự biên soạn. Dấu ~ là số ước tính, bạn nên kiểm tra lại trước khi đi.</p>
     </section>
 
     <!-- ==================== TAB 3: CHAT & VOICE ==================== -->
-    <section id="tab-chat" class="tab-panel hidden">
-      <div class="glass-card rounded-2xl p-3 sm:p-5 max-w-4xl mx-auto flex flex-col chat-box">
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3 mb-3">
-          <h2 class="text-base font-bold text-white">Hỏi trợ lý</h2>
-          <div class="flex flex-wrap items-center gap-2">
-            <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
-              <input id="toggle-auto-tts" type="checkbox" class="accent-amber-400" /><span>Tự đọc câu trả lời</span>
-            </label>
-            <select id="voice-lang-select" aria-label="Ngôn ngữ khi nói" class="field field-sm">
-              <option value="vi-VN" selected>Nói tiếng Việt</option>
-              <option value="en-US">Speak English</option>
-            </select>
-            <button type="button" id="btn-new-chat" class="btn-ghost">Cuộc trò chuyện mới</button>
+    <section id="tab-chat" class="tab-panel wrap pt-5 hidden">
+      <div class="card chat">
+        <div class="chat-head">
+          <h2 class="heading mr-auto">Hỏi trợ lý</h2>
+          <label class="check small"><input id="toggle-auto-tts" type="checkbox" /><span>Tự đọc câu trả lời</span></label>
+          <button type="button" id="btn-new-chat" class="btn btn-quiet btn-small ml-auto sm:ml-0">Cuộc trò chuyện mới</button>
+        </div>
+
+        <div id="chat-messages" class="chat-log" aria-live="polite"></div>
+
+        <div class="chat-foot">
+          <div id="voice-status-bar" class="note note-warn hidden">
+            <span role="status"><i class="fa-solid fa-microphone-lines mr-2" aria-hidden="true"></i><span id="voice-status-text">Đang nghe...</span></span>
+            <button type="button" id="btn-stop-voice" class="btn btn-secondary btn-small">Đóng</button>
           </div>
+          <form id="chat-form" class="flex gap-2">
+            <button type="button" id="btn-voice-mic" class="btn btn-secondary btn-icon" aria-label="Hỏi bằng giọng nói" title="Hỏi bằng giọng nói"><i class="fa-solid fa-microphone" aria-hidden="true"></i></button>
+            <input id="chat-input" type="text" required maxlength="800" autocomplete="off" aria-label="Câu hỏi" placeholder="10 giờ tối ăn phở ở đâu?" class="field flex-1 min-w-0" />
+            <button type="submit" class="btn btn-primary" aria-label="Gửi câu hỏi"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i><span class="hidden-phone">Gửi</span></button>
+          </form>
+          <label class="hint flex items-center gap-2">Khi bấm micro, bạn nói
+            <select id="voice-lang-select" class="field field-inline">
+              <option value="vi-VN" selected>tiếng Việt</option>
+              <option value="en-US">English</option>
+            </select>
+          </label>
         </div>
-
-        <div id="chat-messages" class="flex-1 overflow-y-auto space-y-3 pr-1 mb-3" aria-live="polite"></div>
-
-        <div id="voice-status-bar" class="hidden mb-2 px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-200 items-center justify-between gap-2">
-          <span><i class="fa-solid fa-microphone-lines animate-pulse mr-1.5"></i><span id="voice-status-text">Đang nghe...</span></span>
-          <button type="button" id="btn-stop-voice" class="text-xs px-2 py-0.5 rounded bg-rose-500/30 hover:bg-rose-500/50">Đóng</button>
-        </div>
-
-        <form id="chat-form" class="flex gap-2">
-          <button type="button" id="btn-voice-mic" class="btn-soft" aria-label="Hỏi bằng giọng nói" title="Hỏi bằng giọng nói"><i class="fa-solid fa-microphone"></i></button>
-          <input id="chat-input" type="text" required maxlength="800" autocomplete="off" aria-label="Câu hỏi" placeholder="Ví dụ: 10 giờ tối ăn phở ở đâu?" class="field flex-1 min-w-0" />
-          <button type="submit" class="btn-primary px-4 sm:px-5 py-2.5 rounded-xl text-sm" aria-label="Gửi câu hỏi"><i class="fa-solid fa-paper-plane"></i><span class="hidden sm:inline ml-1.5">Gửi</span></button>
-        </form>
       </div>
     </section>
 
     <!-- ==================== TAB 4: CONTRASTIVE LEARNING ANALYTICS ==================== -->
-    <section id="tab-analytics" class="tab-panel hidden space-y-5">
-      <p class="text-sm text-slate-300">Trang này dành cho người muốn xem mô hình gợi ý hoạt động tốt đến đâu. Mô hình Two-Tower Contrastive Learning (PyTorch) chấm độ hợp giữa yêu cầu và địa điểm, sau đó bộ tối ưu TOPTW sắp thứ tự đi. <a href="/docs" target="_blank" rel="noopener" class="text-cyan-300 hover:underline">Tài liệu API</a></p>
-      <div id="analytics-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-4"></div>
+    <section id="tab-analytics" class="tab-panel wrap pt-5 hidden">
+      <h2 class="title">Mô hình gợi ý tốt đến đâu?</h2>
+      <p class="mt-2 mb-5 max-w-3xl">Mô hình Two-Tower Contrastive Learning (PyTorch) chấm độ hợp giữa yêu cầu và địa điểm, sau đó bộ tối ưu TOPTW sắp thứ tự đi. <a href="/docs" target="_blank" rel="noopener" class="link">Tài liệu API</a></p>
+      <dl id="analytics-kpis" class="card kpis mb-5"></dl>
 
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div class="glass-card rounded-2xl p-5">
-          <h3 class="text-sm font-bold text-amber-300 mb-1">
-            <i class="fa-solid fa-trophy mr-1.5"></i>So sánh các mô hình trên tập kiểm tra
-          </h3>
-          <p class="text-[11px] text-slate-400 mb-3">Câu hỏi mô phỏng, sinh cùng luật với dữ liệu huấn luyện nhưng khác câu chữ. Độ chính xác với câu hỏi thật xem ở ô đầu tiên phía trên.</p>
-          <div class="h-72"><canvas id="chart-benchmark"></canvas></div>
+      <div id="analytics-charts" class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div class="card card-pad min-w-0">
+          <h3 class="heading">So sánh các mô hình trên tập kiểm tra</h3>
+          <p class="hint mt-1 mb-3">Câu hỏi mô phỏng, sinh cùng luật với dữ liệu huấn luyện nhưng khác câu chữ. Độ chính xác với câu hỏi thật xem ở ô đầu tiên phía trên.</p>
+          <div class="chart"><canvas id="chart-benchmark" role="img" aria-label="Biểu đồ so sánh ba mô hình, số liệu có trong bảng bên dưới"></canvas></div>
+          <details class="map-key mt-3"><summary>Xem bảng số liệu</summary><div class="overflow-x-auto"><table id="benchmark-table" class="table compare num mt-2"></table></div></details>
         </div>
-
-        <div class="glass-card rounded-2xl p-5">
-          <h3 class="text-sm font-bold text-cyan-300 mb-1">
-            <i class="fa-solid fa-wave-square mr-1.5"></i>Quá trình huấn luyện
-          </h3>
-          <p class="text-[11px] text-slate-400 mb-3">Theo dõi hàm mất mát tương phản InfoNCE và độ chính xác xếp hạng qua 45 Epoch</p>
-          <div class="h-72"><canvas id="chart-training"></canvas></div>
+        <div class="card card-pad min-w-0">
+          <h3 class="heading">Quá trình huấn luyện</h3>
+          <p class="hint mt-1 mb-3">Theo dõi hàm mất mát tương phản InfoNCE và độ chính xác xếp hạng qua 45 vòng huấn luyện (epoch).</p>
+          <h4 class="small font-semibold">Hàm mất mát InfoNCE, càng thấp càng tốt</h4>
+          <div class="chart chart-half"><canvas id="chart-training" role="img" aria-label="Biểu đồ hàm mất mát theo vòng huấn luyện"></canvas></div>
+          <h4 class="small font-semibold mt-3">NDCG@10 trên tập kiểm định, càng cao càng tốt</h4>
+          <div class="chart chart-half"><canvas id="chart-training-ndcg" role="img" aria-label="Biểu đồ độ chính xác xếp hạng theo vòng huấn luyện"></canvas></div>
         </div>
-      </div>
-
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div class="glass-card rounded-2xl p-5">
-          <h3 class="text-sm font-bold text-emerald-300 mb-3">
-            <i class="fa-solid fa-layer-group mr-1.5"></i>Số địa điểm theo loại
-          </h3>
-          <div class="h-64"><canvas id="chart-category"></canvas></div>
+        <div class="card card-pad min-w-0">
+          <h3 class="heading mb-3">Số địa điểm theo loại</h3>
+          <div class="chart chart-tall"><canvas id="chart-category" role="img" aria-label="Biểu đồ số địa điểm theo loại"></canvas></div>
         </div>
-
-        <div class="glass-card rounded-2xl p-5">
-          <h3 class="text-sm font-bold text-violet-300 mb-3">
-            <i class="fa-solid fa-city mr-1.5"></i>12 phường có nhiều địa điểm nhất
-          </h3>
-          <div class="h-64"><canvas id="chart-district"></canvas></div>
+        <div class="card card-pad min-w-0">
+          <h3 class="heading mb-3">12 phường có nhiều địa điểm nhất</h3>
+          <div class="chart chart-tall"><canvas id="chart-district" role="img" aria-label="Biểu đồ số địa điểm theo phường"></canvas></div>
         </div>
       </div>
     </section>
@@ -370,19 +370,18 @@
   </main>
 
   <!-- Add a place (admin) -->
-  <div id="modal-add-poi" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="add-poi-title">
-    <div class="glass-card modal-body max-w-lg">
-      <div class="flex items-center justify-between">
-        <h2 id="add-poi-title" class="text-base font-bold text-amber-300">Thêm địa điểm hoặc sự kiện</h2>
-        <button type="button" data-close-modal class="text-slate-400 hover:text-white p-1" aria-label="Đóng"><i class="fa-solid fa-xmark text-lg"></i></button>
-      </div>
-
-      <form id="form-add-poi" class="space-y-3 text-sm">
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <label><span class="field-label">Tên *</span><input name="name" required minlength="2" maxlength="200" placeholder="Lễ hội Ánh sáng Hồ Gươm" class="field w-full" /></label>
-          <label><span class="field-label">Tên tiếng Anh</span><input name="name_en" maxlength="200" class="field w-full" /></label>
-          <label><span class="field-label">Loại</span>
-            <select name="category" class="field w-full">
+  <dialog id="modal-add-poi" class="modal" aria-labelledby="add-poi-title">
+    <div class="modal-head">
+      <h2 id="add-poi-title" class="heading">Thêm địa điểm hoặc sự kiện</h2>
+      <button type="button" data-close-modal class="btn btn-quiet btn-icon" aria-label="Đóng"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+    </div>
+    <form id="form-add-poi">
+      <div class="modal-body">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label><span class="label">Tên *</span><input name="name" required minlength="2" maxlength="200" placeholder="Lễ hội Ánh sáng Hồ Gươm" class="field" /></label>
+          <label><span class="label">Tên tiếng Anh</span><input name="name_en" maxlength="200" class="field" /></label>
+          <label><span class="label">Loại</span>
+            <select name="category" class="field">
               <option value="heritage_night">Di sản đêm</option>
               <option value="night_food">Ăn uống</option>
               <option value="walking_market">Phố đi bộ, chợ</option>
@@ -391,58 +390,179 @@
               <option value="scenic_view">Ngắm cảnh</option>
             </select>
           </label>
+          <label><span class="label">Số nhà, tên đường</span><input name="address" maxlength="200" placeholder="24 Tống Duy Tân" class="field" /></label>
         </div>
-        <label class="block"><span class="field-label">Địa chỉ</span><input name="address" maxlength="200" placeholder="Số nhà, tên đường (phường được tự điền theo vị trí)" class="field w-full" /></label>
 
         <div>
-          <span class="field-label">Vị trí * <span id="add-poi-position" class="font-normal text-slate-400">Bấm vào bản đồ để chọn</span></span>
+          <span class="label">Vị trí *</span>
           <div id="add-poi-map"></div>
+          <p class="hint mt-1.5"><span id="add-poi-position" role="status">Bấm vào bản đồ để chọn</span>. Phường được tự điền theo vị trí.</p>
           <input name="lat" type="hidden" /><input name="lon" type="hidden" />
         </div>
 
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <label><span class="field-label">Mở cửa</span><input name="open_time" type="time" value="18:30" required class="field w-full" /></label>
-          <label><span class="field-label">Đóng cửa</span><input name="close_time" type="time" value="23:30" required class="field w-full" /></label>
-          <label><span class="field-label">Giá (đ)</span><input name="avg_cost_vnd" type="number" step="1000" min="0" max="10000000" value="100000" required class="field w-full" /></label>
-          <label><span class="field-label">Ở lại (phút)</span><input name="duration_min" type="number" step="5" min="15" max="240" value="60" required class="field w-full" /></label>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <label><span class="label">Mở cửa</span><input name="open_time" type="time" value="18:30" required class="field" /></label>
+          <label><span class="label">Đóng cửa</span><input name="close_time" type="time" value="23:30" required class="field" /></label>
+          <label><span class="label">Giá (đ)</span><input name="avg_cost_vnd" type="number" step="1000" min="0" max="10000000" value="100000" required class="field" /></label>
+          <label><span class="label">Ở lại (phút)</span><input name="duration_min" type="number" step="5" min="15" max="240" value="60" required class="field" /></label>
         </div>
-        <label class="block"><span class="field-label">Mô tả *</span><textarea name="description_vi" rows="2" required maxlength="1500" class="field w-full" placeholder="Ở đây có gì hay?"></textarea></label>
-
-        <div class="flex flex-wrap items-center gap-4">
-          <label class="flex items-center gap-1.5 text-slate-300"><input name="is_night_economy" type="checkbox" checked class="accent-amber-400" /> Hoạt động buổi tối</label>
-          <label class="flex items-center gap-1.5 text-slate-300"><input name="indoor" type="checkbox" class="accent-amber-400" /> Trong nhà</label>
+        <div role="group" aria-labelledby="add-days-label">
+          <span id="add-days-label" class="label">Mở các ngày</span>
+          <div class="flex flex-wrap gap-2" data-weekdays></div>
         </div>
+        <label class="block"><span class="label">Mô tả *</span><textarea name="description_vi" rows="2" required maxlength="1500" class="field" placeholder="Ở đây có gì hay?"></textarea></label>
 
-        <p id="add-poi-error" class="hidden text-sm text-rose-300" role="alert"></p>
-        <div class="flex justify-end gap-2 pt-1">
-          <button type="button" data-close-modal class="btn-soft">Hủy</button>
-          <button type="submit" class="btn-primary px-5 py-2 rounded-xl">Lưu địa điểm</button>
+        <div class="flex flex-wrap items-center gap-x-6">
+          <label class="check"><input name="is_night_economy" type="checkbox" checked /> Hoạt động buổi tối</label>
+          <label class="check"><input name="indoor" type="checkbox" /> Trong nhà</label>
         </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- Admin key -->
-  <div id="modal-admin-key" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="admin-key-title">
-    <form id="form-admin-key" class="glass-card modal-body max-w-sm">
-      <h2 id="admin-key-title" class="text-base font-bold text-amber-300">Khóa quản trị</h2>
-      <p class="text-sm text-slate-300">Chỉ người quản trị thêm hoặc xóa được địa điểm. Khóa là giá trị <code>ADMIN_API_KEY</code> trên máy chủ và chỉ được nhớ trong thẻ trình duyệt này.</p>
-      <input id="admin-key-input" type="password" autocomplete="off" required aria-label="Khóa quản trị" class="field w-full" />
-      <p id="admin-key-error" class="hidden text-sm text-rose-300" role="alert"></p>
-      <div class="flex justify-end gap-2">
-        <button type="button" data-close-modal class="btn-soft">Hủy</button>
-        <button type="submit" class="btn-primary px-5 py-2 rounded-xl text-sm">Tiếp tục</button>
+        <p id="add-poi-error" class="note note-bad hidden" role="alert"></p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" data-close-modal class="btn btn-secondary">Hủy</button>
+        <button type="submit" class="btn btn-primary">Lưu địa điểm</button>
       </div>
     </form>
-  </div>
+  </dialog>
+
+  <!-- Admin key -->
+  <dialog id="modal-admin-key" class="modal modal-small" aria-labelledby="admin-key-title">
+    <form id="form-admin-key">
+      <div class="modal-body">
+        <h2 id="admin-key-title" class="heading">Khóa quản trị</h2>
+        <p>Chỉ người quản trị sửa được địa điểm và xem báo cáo. Khóa là giá trị <code>ADMIN_API_KEY</code> trên máy chủ và chỉ được nhớ trong thẻ trình duyệt này.</p>
+        <input id="admin-key-input" type="password" autocomplete="off" required aria-label="Khóa quản trị" class="field" />
+        <p id="admin-key-error" class="note note-bad hidden" role="alert"></p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" data-close-modal class="btn btn-secondary">Hủy</button>
+        <button type="submit" class="btn btn-primary">Tiếp tục</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Replace a stop, or add one -->
+  <dialog id="modal-stop" class="modal" aria-labelledby="stop-title">
+    <div class="modal-head">
+      <h2 id="stop-title" class="heading"></h2>
+      <button type="button" data-close-modal class="btn btn-quiet btn-icon" aria-label="Đóng"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+    </div>
+    <div class="modal-body">
+      <p class="hint">Những nơi này còn mở cửa lúc bạn đến, vừa ngân sách và hợp với các điểm còn lại.</p>
+      <ul id="stop-options" class="picks"></ul>
+      <p class="hint">Muốn đi nơi khác? Mở mục Địa điểm, tìm rồi bấm “Thêm vào lịch trình”.</p>
+    </div>
+  </dialog>
+
+  <!-- Share an itinerary -->
+  <dialog id="modal-share" class="modal modal-small" aria-labelledby="share-title">
+    <div class="modal-body">
+      <h2 id="share-title" class="heading">Chia sẻ lịch trình</h2>
+      <p>Ai mở đường link này cũng thấy các điểm dừng, ngày và giờ đi.</p>
+      <input id="share-link" type="text" readonly aria-label="Đường link chia sẻ" class="field" />
+      <label id="share-start-row" class="check"><input id="share-start" type="checkbox" /><span>Kèm điểm xuất phát của tôi</span></label>
+      <p id="share-start-note" class="hint"></p>
+    </div>
+    <div class="modal-foot">
+      <button type="button" data-close-modal class="btn btn-secondary">Đóng</button>
+      <button type="button" id="btn-share-native" class="btn btn-secondary hidden">Gửi qua ứng dụng</button>
+      <button type="button" id="btn-share-copy" class="btn btn-primary">Sao chép link</button>
+    </div>
+  </dialog>
+
+  <!-- Saved itineraries -->
+  <dialog id="modal-saved" class="modal" aria-labelledby="saved-title">
+    <div class="modal-head">
+      <h2 id="saved-title" class="heading">Lịch trình đã lưu</h2>
+      <button type="button" data-close-modal class="btn btn-quiet btn-icon" aria-label="Đóng"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+    </div>
+    <div class="modal-body">
+      <p class="hint">Lịch trình chỉ được lưu trong trình duyệt này.</p>
+      <ul id="saved-list" class="picks"></ul>
+    </div>
+  </dialog>
+
+  <!-- Report wrong information -->
+  <dialog id="modal-report" class="modal modal-small" aria-labelledby="report-title">
+    <form id="form-report">
+      <div class="modal-body">
+        <h2 id="report-title" class="heading">Báo thông tin sai</h2>
+        <p id="report-place" class="font-semibold"></p>
+        <fieldset class="choices">
+          <legend class="label">Có gì chưa đúng?</legend>
+          <label class="check"><input type="radio" name="kind" value="closed" required /><span>Nơi này đã đóng cửa hẳn</span></label>
+          <label class="check"><input type="radio" name="kind" value="hours" /><span>Sai giờ hoặc ngày mở cửa</span></label>
+          <label class="check"><input type="radio" name="kind" value="location" /><span>Sai vị trí trên bản đồ</span></label>
+          <label class="check"><input type="radio" name="kind" value="other" /><span>Điều khác</span></label>
+        </fieldset>
+        <label class="block"><span class="label">Thông tin đúng, nếu bạn biết</span><textarea name="note" rows="2" maxlength="300" class="field" placeholder="Ví dụ: nghỉ thứ Hai, mở từ 17 giờ"></textarea></label>
+        <p class="hint">Báo cáo chỉ gửi tới người quản trị. Bạn không cần ghi thông tin cá nhân.</p>
+        <p id="report-error" class="note note-bad hidden" role="alert"></p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" data-close-modal class="btn btn-secondary">Hủy</button>
+        <button type="submit" class="btn btn-primary">Gửi báo cáo</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Visitors' reports (admin) -->
+  <dialog id="modal-reports" class="modal" aria-labelledby="reports-title">
+    <div class="modal-head">
+      <h2 id="reports-title" class="heading">Báo cáo của khách</h2>
+      <button type="button" data-close-modal class="btn btn-quiet btn-icon" aria-label="Đóng"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+    </div>
+    <div class="modal-body">
+      <p class="hint">Hãy kiểm tra lại trước khi sửa: báo cáo do khách gửi và có thể nhầm.</p>
+      <ul id="reports-list" class="picks"></ul>
+    </div>
+  </dialog>
+
+  <!-- Opening hours (admin) -->
+  <dialog id="modal-hours" class="modal modal-small" aria-labelledby="hours-title">
+    <form id="form-hours">
+      <div class="modal-body">
+        <h2 id="hours-title" class="heading">Sửa giờ mở cửa</h2>
+        <p id="hours-place" class="font-semibold"></p>
+        <p id="hours-current" class="hint"></p>
+        <div class="grid grid-cols-2 gap-3">
+          <label><span class="label">Mở cửa</span><input name="open_time" type="time" required class="field" /></label>
+          <label><span class="label">Đóng cửa</span><input name="close_time" type="time" required class="field" /></label>
+        </div>
+        <div role="group" aria-labelledby="hours-days-label">
+          <span id="hours-days-label" class="label">Mở các ngày</span>
+          <div class="flex flex-wrap gap-2" data-weekdays></div>
+        </div>
+        <p id="hours-error" class="note note-bad hidden" role="alert"></p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" data-close-modal class="btn btn-secondary">Hủy</button>
+        <button type="submit" class="btn btn-primary">Lưu giờ mở cửa</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Confirm a deletion -->
+  <dialog id="modal-confirm" class="modal modal-small" aria-labelledby="confirm-title">
+    <div class="modal-body">
+      <h2 id="confirm-title" class="heading"></h2>
+      <p>Địa điểm sẽ biến mất khỏi danh sách, bản đồ và các gợi ý. Không thể hoàn tác.</p>
+    </div>
+    <div class="modal-foot">
+      <button type="button" data-close-modal class="btn btn-secondary">Giữ lại</button>
+      <button type="button" id="btn-confirm" class="btn btn-danger">Xóa địa điểm</button>
+    </div>
+  </dialog>
 
   <div id="toast" class="toast" role="status"></div>
 
-  <footer class="border-t border-slate-800/70 mt-10 py-4 px-4 text-center text-xs text-slate-500">
+  <footer class="site-footer">
     Nhiệm vụ KH&amp;CN Bài toán số 15: Phát triển du lịch thông minh và kinh tế đêm tại Hà Nội • SV thực hiện: Nguyễn Quang Minh (65TTNT - 2351260672)
   </footer>
 
   <script src="/static/speech.js"></script>
+  <script src="/static/i18n.js"></script>
+  <script src="/static/trip.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

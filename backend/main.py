@@ -31,12 +31,16 @@ from backend.schemas import (
     POICreate,
     POIUpdate,
     RecommendRequest,
+    ReportCreate,
+    StopOptionsRequest,
 )
-from backend.storage import StorageWriteError, create_storage
+from backend.reports import PostgresReportStorage, RateLimit, ReportStorage, TooManyReports
+from backend.storage import PostgresPOIStorage, StorageWriteError, create_storage
+from data.opening_days import holiday_on, on_date, open_on, same_hours_text, tour_day, week_of, with_week
 from data.wards import in_area, place_fields
 from ml.features import strip_accents
 from ml.inference import ContrastiveRecommender
-from ml.optimizer import optimize_itinerary
+from ml.optimizer import optimize_itinerary, schedule_stops, stop_options
 from ml.rag_assistant import RAGTourismAssistant, categories_from_text
 
 logger = logging.getLogger(__name__)
@@ -67,6 +71,8 @@ if ALLOWED_ORIGINS:
 
 # Initialize stateful services
 storage = create_storage()
+reports = PostgresReportStorage(storage) if isinstance(storage, PostgresPOIStorage) else ReportStorage()
+report_limit = RateLimit(per_visitor=6, total=100, seconds=600)
 recommender = ContrastiveRecommender()
 # The saved .npz only reflects the data at training time; re-encode so that POIs edited or
 # added since then are not ranked with stale vectors after a restart.
@@ -139,7 +145,7 @@ def list_pois(
     district: Optional[str] = Query(default=None),
     night_only: bool = Query(default=False),
     q: Optional[str] = Query(default=None),
-    limit: int = Query(default=200, ge=1, le=500),
+    limit: int = Query(default=200, ge=1, le=5000),
 ) -> Dict[str, Any]:
     pois = storage.list_all()
     if category and category != "all":
@@ -160,7 +166,7 @@ def list_pois(
             else []
         )
         pois = exact + folded
-    return {"total": len(pois), "items": pois[:limit]}
+    return {"total": len(pois), "items": [with_week(p) for p in pois[:limit]]}
 
 
 @app.get("/api/pois/{poi_id}", tags=["POIs & Night Economy Management"])
@@ -168,7 +174,7 @@ def get_poi(poi_id: str) -> Dict[str, Any]:
     poi = storage.get(poi_id)
     if not poi:
         raise HTTPException(status_code=404, detail="Không tìm thấy địa điểm.")
-    return poi
+    return with_week(poi)
 
 
 @app.post(
@@ -198,6 +204,11 @@ def update_poi(poi_id: str, payload: POIUpdate) -> Dict[str, Any]:
     schedule_fields = ("open_hour", "close_hour", "duration_min")
     if any(k in updates for k in schedule_fields):
         ensure_valid_schedule(*(updates.get(k, existing[k]) for k in schedule_fields))
+    if {"open_hour", "close_hour"} & updates.keys() and "weekly_hours" not in updates:
+        week = week_of(existing)  # new hours, same days
+        if week:
+            hours = [updates.get(k, existing[k]) for k in ("open_hour", "close_hour")]
+            updates["weekly_hours"] = same_hours_text([d for d in range(7) if week[d]], *hours)
     if any(k in updates for k in ("lat", "lon", "address")):
         moved = locate({**existing, **updates})
         updates.update({k: moved[k] for k in ("ward", "district", "address")})
@@ -205,7 +216,7 @@ def update_poi(poi_id: str, payload: POIUpdate) -> Dict[str, Any]:
     if not updated:
         raise HTTPException(status_code=404, detail="Không tìm thấy địa điểm để cập nhật.")
     recommender.encode_single_poi(updated)
-    return {"message": "Đã cập nhật điểm đến và làm mới vector AI.", "poi": updated}
+    return {"message": "Đã cập nhật điểm đến và làm mới vector AI.", "poi": with_week(updated)}
 
 
 @app.delete(
@@ -226,7 +237,7 @@ def recommend_pois(req: RecommendRequest) -> Dict[str, Any]:
     if req.end_hour <= req.start_hour:
         raise HTTPException(status_code=400, detail="Giờ kết thúc phải lớn hơn giờ bắt đầu.")
     req.preferred_categories = req.preferred_categories or categories_from_text(req.query_text)
-    pois = storage.list_all()
+    pois = open_on(storage.list_all(), req.date, req.start_hour, req.end_hour)
     results = recommender.recommend(
         ctx=req.model_dump(),
         pois=pois,
@@ -242,23 +253,81 @@ def recommend_pois(req: RecommendRequest) -> Dict[str, Any]:
     }
 
 
+def rank(req: OptimizeItineraryRequest, pois: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Every place with its score; the optimizer drops infeasible venues before truncating."""
+    return recommender.recommend(
+        ctx=req.model_dump(), pois=pois, top_k=len(pois), only_night_economy=req.only_night_economy
+    )
+
+
+def chosen_stops(req: OptimizeItineraryRequest, pois: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The scored places of `stop_ids`, in that order. Places deleted since then are skipped."""
+    by_id = {p["id"]: p for p in pois}
+    chosen = [by_id[i] for i in dict.fromkeys(req.stop_ids) if i in by_id]
+    if not chosen:
+        raise HTTPException(status_code=404, detail="Các điểm dừng này không còn trong dữ liệu.")
+    if req.date:
+        chosen = [on_date(p, req.date, req.start_hour, req.end_hour) for p in chosen]
+    ranked = recommender.recommend(ctx=req.model_dump(), pois=chosen, top_k=len(chosen), include_minor=True)
+    entries = {e["poi"]["id"]: e for e in ranked}
+    return [entries[p["id"]] for p in chosen]
+
+
+def with_day_notes(req: OptimizeItineraryRequest, plan: Dict[str, Any], pois: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Tell which places would have suited better than a chosen stop but are closed on that day."""
+    closed: List[Dict[str, Any]] = []
+    stops = plan["optimized"]["stops"]
+    if req.date and stops:
+        shut = [
+            p for p in pois
+            if in_area(p, req.preferred_district) and on_date(p, req.date, req.start_hour, req.end_hour).get("closed_day")
+        ]
+        weakest = min(s["score"] for s in stops)
+        in_time = recommender.recommend(
+            ctx=req.model_dump(), pois=shut, top_k=3, enforce_open_window=True, only_night_economy=req.only_night_economy
+        )
+        closed = [with_week(e["poi"]) for e in in_time if e["score"] > weakest]
+    return {
+        **plan,
+        "closed_that_day": closed,
+        "holiday": req.date and holiday_on(req.date),
+        "missing_ids": [],
+    }
+
+
 @app.post("/api/optimize-itinerary", tags=["TOPTW Itinerary Optimization"])
 def optimize_trip(req: OptimizeItineraryRequest) -> Dict[str, Any]:
     if req.end_hour <= req.start_hour:
         raise HTTPException(status_code=400, detail="Giờ kết thúc phải lớn hơn giờ bắt đầu.")
     req.preferred_categories = req.preferred_categories or categories_from_text(req.query_text)
-    pois = storage.list_all()
+    everywhere = storage.list_all()
+    pois = open_on(everywhere, req.date, req.start_hour, req.end_hour)
+    if req.stop_ids:
+        chosen = chosen_stops(req, everywhere)
+        plan = schedule_stops(
+            chosen,
+            rank(req, pois),
+            pois,
+            start_hour=req.start_hour,
+            end_hour=req.end_hour,
+            budget_vnd=req.budget_vnd,
+            transport_mode=req.transport_mode,
+            start_lat=req.start_lat,
+            start_lon=req.start_lon,
+            keep_order=req.keep_order,
+        )
+        found = {e["poi"]["id"] for e in chosen}
+        return {
+            **plan,
+            "district_relaxed": False,
+            "closed_that_day": [],
+            "holiday": req.date and holiday_on(req.date),
+            "missing_ids": [i for i in req.stop_ids if i not in found],
+        }
 
     def solve(candidate_pois: List[Dict[str, Any]]) -> Dict[str, Any]:
-        ranked = recommender.recommend(
-            ctx=req.model_dump(),
-            pois=candidate_pois,
-            top_k=len(candidate_pois),  # the optimizer drops infeasible venues before truncating
-            enforce_open_window=False,
-            only_night_economy=req.only_night_economy,
-        )
         return optimize_itinerary(
-            ranked_candidates=ranked,
+            ranked_candidates=rank(req, candidate_pois),
             all_pois=pois,
             start_hour=req.start_hour,
             end_hour=req.end_hour,
@@ -272,21 +341,75 @@ def optimize_trip(req: OptimizeItineraryRequest) -> Dict[str, Any]:
         )
 
     if req.preferred_district == "all":
-        return {**solve(pois), "district_relaxed": False}
+        return with_day_notes(req, {**solve(pois), "district_relaxed": False}, everywhere)
 
     # A chosen area is a hard filter; the optimizer's distance penalty would otherwise pull
     # the route back towards the start point. Only widen the search if nothing there is feasible.
     result = solve([p for p in pois if in_area(p, req.preferred_district)])
     if result["optimized"]["stops"]:
-        return {**result, "district_relaxed": False}
-    return {**solve(pois), "district_relaxed": True}
+        return with_day_notes(req, {**result, "district_relaxed": False}, everywhere)
+    return with_day_notes(req, {**solve(pois), "district_relaxed": True}, everywhere)
+
+
+@app.post("/api/stop-options", tags=["TOPTW Itinerary Optimization"])
+def list_stop_options(req: StopOptionsRequest) -> Dict[str, Any]:
+    """Places that can take the place of a stop, or be added, without breaking the itinerary."""
+    if req.end_hour <= req.start_hour:
+        raise HTTPException(status_code=400, detail="Giờ kết thúc phải lớn hơn giờ bắt đầu.")
+    req.preferred_categories = req.preferred_categories or categories_from_text(req.query_text)
+    everywhere = storage.list_all()
+    chosen = chosen_stops(req, everywhere)
+    if req.replace_id and req.replace_id not in {e["poi"]["id"] for e in chosen}:
+        raise HTTPException(status_code=404, detail="Điểm dừng này không có trong lịch trình.")
+    options = stop_options(
+        chosen,
+        rank(req, open_on(everywhere, req.date, req.start_hour, req.end_hour)),
+        start_hour=req.start_hour,
+        end_hour=req.end_hour,
+        budget_vnd=req.budget_vnd,
+        transport_mode=req.transport_mode,
+        start_lat=req.start_lat,
+        start_lon=req.start_lon,
+        weather=req.weather,
+        replace_id=req.replace_id,
+    )
+    return {"options": options}
 
 
 @app.post("/api/chat", tags=["Bilingual RAG AI Assistant"])
 def chat_assistant(req: ChatRequest) -> Dict[str, Any]:
     pois = storage.list_all()
     history = [turn.model_dump() for turn in req.history]
-    return assistant.answer(message=req.message, pois=pois, lang=req.lang, history=history)
+    return assistant.answer(message=req.message, pois=pois, lang=req.lang, history=history, today=tour_day())
+
+
+@app.post("/api/reports", tags=["Visitor reports"], status_code=201)
+def create_report(payload: ReportCreate, request: Request) -> Dict[str, Any]:
+    if not storage.get(payload.poi_id):
+        raise HTTPException(status_code=404, detail="Không tìm thấy địa điểm.")
+    # Behind a proxy such as Render's the visitor is the first address; it is only kept in memory
+    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    visitor = forwarded or (request.client.host if request.client else "")
+    if not report_limit.allow(visitor):
+        raise HTTPException(status_code=429, detail="Bạn đã gửi nhiều báo cáo, hãy thử lại sau ít phút.")
+    try:
+        reports.add(payload.poi_id, payload.kind, payload.note)
+    except TooManyReports:
+        raise HTTPException(status_code=429, detail="Đang có quá nhiều báo cáo chờ xử lý, hãy thử lại sau.") from None
+    return {"message": "Cảm ơn bạn, người quản trị sẽ kiểm tra."}
+
+
+@app.get("/api/reports", tags=["Visitor reports"], dependencies=[Depends(require_admin)])
+def list_reports() -> Dict[str, Any]:
+    pois = {p["id"]: with_week(p) for p in storage.list_all()}
+    return {"items": [{**r, "poi": pois.get(r["poi_id"])} for r in reports.list_open()]}
+
+
+@app.delete("/api/reports/{report_id}", tags=["Visitor reports"], dependencies=[Depends(require_admin)])
+def resolve_report(report_id: int) -> Dict[str, Any]:
+    if not reports.resolve(report_id):
+        raise HTTPException(status_code=404, detail="Báo cáo này đã được xử lý.")
+    return {"message": "Đã đánh dấu là xử lý xong."}
 
 
 @app.get("/api/metrics", tags=["Analytics & Evaluation"])

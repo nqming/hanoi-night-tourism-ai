@@ -12,6 +12,7 @@ import io
 import json
 import os
 import random
+import re
 import runpy
 import sys
 import tempfile
@@ -35,16 +36,18 @@ for _name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE", 
     os.environ.pop(_name, None)  # nor make paid Claude calls
 
 import backend.main as backend_main
+import backend.reports as backend_reports
 import data.crawl_hanoi_pois as crawler
 from backend.main import app
 from backend.storage import DEFAULT_POIS_PATH, POIStorage, PostgresPOIStorage, StorageWriteError, apply_changes
+from data.opening_days import holiday_on, on_date, parse_week, tour_day, week_of
 from data.wards import find_ward
 from ml.evaluate_independent import evaluate
 from ml.model import TwoTowerContrastiveNet, contrastive_infonce_loss
 from ml import claude_writer, rag_assistant
 from ml.inference import poi_open_overlap
 from ml.optimizer import effective_open_window, format_hour, optimize_itinerary, simulate_sequence
-from ml.rag_assistant import parse_context_from_message
+from ml.rag_assistant import categories_from_text, parse_context_from_message
 
 ADMIN_KEY = "test-admin-key"
 ADMIN_HEADERS = {"X-Admin-Key": ADMIN_KEY}
@@ -149,6 +152,32 @@ class TestStorageBackends(unittest.TestCase):
         with self.assertRaises(StorageWriteError):
             restarted.delete("curated_003")
         self.assertIsNotNone(restarted.get("curated_003"))
+
+    @unittest.skipUnless(os.getenv("TEST_DATABASE_URL"), "needs a disposable Postgres in TEST_DATABASE_URL")
+    def test_postgres_reports_survive_a_restart(self) -> None:
+        import psycopg
+
+        url = os.environ["TEST_DATABASE_URL"]
+
+        def drop_table() -> None:
+            with psycopg.connect(url) as conn:
+                conn.execute("DROP TABLE IF EXISTS poi_reports")
+
+        self.addCleanup(drop_table)
+        pois = PostgresPOIStorage(url)
+        first = backend_reports.PostgresReportStorage(pois)
+        first.add("curated_001", "hours", "nghỉ 'thứ Hai'")
+        first.add("curated_002", "closed", "")
+        restarted = backend_reports.PostgresReportStorage(PostgresPOIStorage(url))
+        items = restarted.list_open()
+        self.assertEqual([(r["poi_id"], r["kind"], r["note"]) for r in items],
+                         [("curated_002", "closed", ""), ("curated_001", "hours", "nghỉ 'thứ Hai'")])
+        self.assertIsNotNone(dt.datetime.fromisoformat(items[0]["created_at"]).tzinfo)
+        with mock.patch.object(backend_reports, "MAX_OPEN_REPORTS", 2), self.assertRaises(backend_reports.TooManyReports):
+            restarted.add("curated_001", "other", "")
+        self.assertTrue(restarted.resolve(items[0]["id"]))
+        self.assertFalse(restarted.resolve(items[0]["id"]))
+        self.assertEqual(len(first.list_open()), 1)
 
 
 class TestContrastiveModel(unittest.TestCase):
@@ -514,6 +543,48 @@ class TestChatAnswers(unittest.TestCase):
     def test_closed_venues_are_marked(self) -> None:
         self.assertIn("đóng cửa trong khung giờ", self._chat("đi đền chùa lúc 4h sáng")["reply"])
 
+    def test_kind_of_place_is_respected(self) -> None:
+        for message, words in {
+            "đi chùa lúc 9h sáng": ("chùa", "đền"),
+            "bảo tàng mở 9h sáng": ("bảo tàng",),
+            "nhà thờ đẹp": ("nhà thờ",),
+            "thủy cung cho bé": ("aquarium",),
+            "rạp phim gần Cầu Giấy": ("cinema", "bhd"),
+        }.items():
+            with self.subTest(message=message):
+                names = [r["poi"]["name"].lower() for r in self._chat(message)["retrieved_pois"]]
+                self.assertTrue(names)
+                for name in names:
+                    self.assertTrue(any(w in name for w in words), name)
+
+    def test_where_to_eat_returns_places_to_eat(self) -> None:
+        for message in ("Tối nay ăn ở đâu ngon quanh Hoàn Kiếm?", "chỗ ăn ngon gần Hồ Tây", "nhà hàng hải sản tối nay"):
+            with self.subTest(message=message):
+                found = self._chat(message)["retrieved_pois"]
+                self.assertEqual({r["poi"]["category"] for r in found}, {"night_food"})
+
+    def test_planner_wish_names_kinds_of_places(self) -> None:
+        for text, expected in {
+            "xem kịch rồi đi ăn tối": {"culture_art", "night_food"},
+            "xem phim rồi uống cà phê": {"culture_art", "nightlife_cafe"},
+            "dạo công viên": {"scenic_view"},
+        }.items():
+            with self.subTest(text=text):
+                self.assertEqual(set(categories_from_text(text)), expected)
+
+    def test_outer_areas_and_area_names_inside_place_names(self) -> None:
+        for message, area in {
+            "ăn gì ở Hà Đông": "Hà Đông",
+            "quán ăn ở Long Biên": "Long Biên",
+            "lẩu ở Mỹ Đình": "Từ Liêm",
+            "cà phê ở Hai Bà Trưng buổi tối": "Hai Bà Trưng",  # not "Đền Hai Bà Trưng"
+        }.items():
+            with self.subTest(message=message):
+                pois = [r["poi"] for r in self._chat(message)["retrieved_pois"]]
+                self.assertEqual({p["district"] for p in pois}, {area})
+                self.assertLessEqual({p["category"] for p in pois}, {"night_food", "nightlife_cafe"})
+        self.assertEqual(self._chat("đi dạo cầu Long Biên")["parsed_context"]["preferred_district"], "all")
+
     def test_named_place_comes_first(self) -> None:
         for message, expected in {
             "có gì ở hỏa lò tối nay": "curated_001",
@@ -678,11 +749,60 @@ class TestAdminEndpoints(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
+        reports = mock.patch.multiple(
+            backend_main,
+            reports=backend_reports.ReportStorage(Path(tmp.name) / "reports.json"),
+            report_limit=backend_reports.RateLimit(per_visitor=3, total=5, seconds=600),
+        )
+        reports.start()
+        self.addCleanup(reports.stop)
+
     @staticmethod
     def _restore_storage(path: Path) -> None:
         backend_main.storage.path = path
         backend_main.storage.reload()
         backend_main.recommender.refresh_poi_embeddings(backend_main.storage.list_all())
+
+    def test_visitor_reports_reach_only_the_admin(self) -> None:
+        def report(visitor: str = "1.1.1.1", **body) -> int:
+            body = {"poi_id": "curated_001", "kind": "hours", "note": " nghỉ thứ Hai ", **body}
+            return _asgi_request("POST", "/api/reports", json=body, headers={"X-Forwarded-For": visitor}).status_code
+
+        for bad, status in (({"poi_id": "nope"}, 404), ({"kind": "spam"}, 422), ({"note": "x" * 301}, 422)):
+            with self.subTest(bad=bad):
+                self.assertEqual(report(**bad), status)
+        before = backend_main.storage.get("curated_001")
+        self.assertEqual([report() for _ in range(4)], [201, 201, 201, 429])
+        self.assertEqual(report("2.2.2.2", kind="closed", note=""), 201)
+        self.assertEqual(backend_main.storage.get("curated_001"), before)
+
+        for method, url in (("GET", "/api/reports"), ("DELETE", "/api/reports/1")):
+            self.assertEqual(_asgi_request(method, url).status_code, 401)
+        items = _asgi_request("GET", "/api/reports", headers=ADMIN_HEADERS).json()["items"]
+        self.assertEqual([(r["kind"], r["note"]) for r in items], [("closed", "")] + [("hours", "nghỉ thứ Hai")] * 3)
+        self.assertEqual(items[0]["poi"]["id"], "curated_001")
+        self.assertNotIn("1.1.1.1", json.dumps(items))
+
+        url = f"/api/reports/{items[0]['id']}"
+        self.assertEqual(_asgi_request("DELETE", url, headers=ADMIN_HEADERS).status_code, 200)
+        self.assertEqual(_asgi_request("DELETE", url, headers=ADMIN_HEADERS).status_code, 404)
+        _asgi_request("DELETE", "/api/pois/curated_001", headers=ADMIN_HEADERS)
+        items = _asgi_request("GET", "/api/reports", headers=ADMIN_HEADERS).json()["items"]
+        self.assertEqual([r["poi"] for r in items], [None] * 3)
+
+    def test_admin_can_change_the_opening_days(self) -> None:
+        url = "/api/pois/curated_001"
+        change = {"open_hour": 18.0, "close_hour": 24.0, "weekly_hours": "Tu,We 18:00-24:00"}
+        self.assertEqual(_asgi_request("PUT", url, json=change, headers=ADMIN_HEADERS).status_code, 200)
+        week = _asgi_request("GET", url).json()["week"]
+        self.assertEqual([bool(day) for day in week], [False, True, True, False, False, False, False])
+        # New hours alone keep the days
+        _asgi_request("PUT", url, json={"open_hour": 17.0}, headers=ADMIN_HEADERS)
+        week = _asgi_request("GET", url).json()["week"]
+        self.assertEqual((week[0], week[1]), ([], [[17.0, 24.0]]))
+        self.assertEqual(_asgi_request("PUT", url, json={"weekly_hours": "lúc nào cũng mở"}, headers=ADMIN_HEADERS).status_code, 422)
+        _asgi_request("PUT", url, json={"weekly_hours": ""}, headers=ADMIN_HEADERS)
+        self.assertIsNone(_asgi_request("GET", url).json()["week"])
 
     def test_admin_poi_crud_and_cold_start_embedding(self) -> None:
         # Create a brand-new Night Economy event -> encoded on-the-fly by Contrastive Tower
@@ -835,14 +955,38 @@ class TestCrawlerSafety(unittest.TestCase):
             self._crawl([])
         self.assertEqual(self.json_path.read_bytes(), before)
 
-    def test_successful_crawl_keeps_admin_pois_and_backup(self) -> None:
-        self._crawl(
-            [{"type": "node", "id": 7, "lat": 21.03, "lon": 105.84, "tags": {"name": "Quán Mới", "amenity": "bar"}}]
-        )
-        ids = [p["id"] for p in json.loads(self.json_path.read_text(encoding="utf-8"))]
+    NEW_BAR = {
+        "type": "node", "id": 7, "lat": 21.03, "lon": 105.84,
+        "tags": {"name": "Quán Mới", "amenity": "bar", "opening_hours": "17:00-24:00", "addr:street": "Phố Mới"},
+    }
+
+    def _stored_ids(self) -> list:
+        return [p["id"] for p in json.loads(self.json_path.read_text(encoding="utf-8"))]
+
+    def test_crawl_only_adds_new_places(self) -> None:
+        def variant(osm_id: int, lat: float = 21.05, **tags: str) -> dict:
+            return {**self.NEW_BAR, "id": osm_id, "lat": lat, "tags": {**self.NEW_BAR["tags"], **tags}}
+
+        elements = [
+            self.NEW_BAR,
+            variant(8, name="quan bar MOI"),  # the same name written differently
+            variant(9, lat=21.0303, name="Mới Rooftop"),  # 30 m away, name contained
+            variant(10, name="Không Rõ Giờ", opening_hours=""),
+            variant(11, name="Chuỗi Lớn", brand="Chuỗi Lớn"),
+            variant(12, name="Quán Khác"),
+        ]
+        self._crawl(elements)
+        first = self._stored_ids()
+        self.assertEqual({i for i in first if i.startswith("osm_n_")}, {"osm_n_7", "osm_n_12"})
+        self._crawl(elements)
+        self.assertEqual(self._stored_ids(), first)
+
+    def test_successful_crawl_keeps_stored_pois_and_backup(self) -> None:
+        self._crawl([self.NEW_BAR])
+        ids = self._stored_ids()
         self.assertEqual(ids.count("custom_1"), 1)
         self.assertIn("osm_n_7", ids)
-        self.assertNotIn("osm_old", ids)
+        self.assertIn("osm_old", ids)
         backup = json.loads((self.dir / "hanoi_pois.json.bak").read_text(encoding="utf-8"))
         self.assertEqual(backup, self.old)
 
@@ -866,6 +1010,17 @@ class TestOpeningHoursParser(unittest.TestCase):
         for p in backend_main.storage.list_all():
             if p["source"] == "osm":
                 self.assertEqual(crawler.tidy_osm_poi(p), p, p["name"])
+
+    def test_stored_dataset_has_no_repeated_places(self) -> None:
+        pois = backend_main.storage.list_all()
+        self.assertEqual(len({p["id"] for p in pois}), len(pois))
+        ids = {p["id"] for p in pois}
+        picks = {f"osm_{ref[0]}_{ref.split('/')[1]}" for ref in crawler.OSM_PICKS}
+        self.assertLessEqual(picks, ids)
+        self.assertFalse(ids & {f"osm_{ref[0]}_{ref.split('/')[1]}" for ref in crawler.OSM_SKIP})
+        for p in pois:
+            if p["id"] in picks:
+                self.assertFalse(crawler.is_duplicate(p, [q for q in pois if q["id"] != p["id"]]), p["name"])
 
     def test_stored_dataset_matches_parser(self) -> None:
         for p in backend_main.storage.list_all():
@@ -955,6 +1110,158 @@ class TestQueryParsing(unittest.TestCase):
         self.assertEqual(
             parse_context_from_message("quan ca phe gan ho tay")["preferred_district"], "Tây Hồ"
         )
+
+
+class TestOpeningDays(unittest.TestCase):
+    MONDAY, FRIDAY, SATURDAY = dt.date(2027, 1, 4), dt.date(2027, 1, 8), dt.date(2027, 1, 9)
+
+    def test_reads_opening_hours_texts(self) -> None:
+        def days(raw: str) -> str:
+            return "".join("1" if day else "0" for day in parse_week(raw))
+
+        for raw, expected in {
+            "24/7": "1111111", "Mo-Su 08:00-22:00": "1111111", "08:00-22:00": "1111111",
+            "Tu-Su 08:30-17:30": "0111111", "Fr-Su 18:00-24:00": "0000111", "Sa-Mo 09:00-12:00": "1000011",
+            "Mo-Fr 08:00-17:00; Sa,Su off": "1111100", "Mo-Su 08:00-17:00; Mo off": "0111111",
+        }.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(days(raw), expected)
+        for raw in ("", "We 00:31:18:31", "by appointment", "sunset-22:00"):
+            with self.subTest(raw=raw):
+                self.assertIsNone(parse_week(raw))
+
+    def test_hours_of_the_day_replace_the_usual_ones(self) -> None:
+        poi = {"open_hour": 8.0, "close_hour": 22.0, "osm_opening_hours": "Mo-Th 08:00-12:00,17:00-21:00; Fr-Sa 20:00-02:00"}
+        evening = on_date(poi, self.MONDAY, 17.5, 23.5)
+        self.assertEqual((evening["open_hour"], evening["close_hour"]), (17.0, 21.0))
+        self.assertEqual(on_date(poi, self.FRIDAY, 20.0, 27.0)["close_hour"], 26.0)
+        self.assertTrue(on_date(poi, dt.date(2027, 1, 10), 9.0, 12.0)["closed_day"])
+        unknown = {"open_hour": 8.0, "close_hour": 22.0}
+        self.assertNotIn("closed_day", on_date(unknown, self.MONDAY, 17.5, 23.5))
+        self.assertIsNone(week_of(unknown))
+        self.assertIsNone(week_of({**poi, "weekly_hours": ""}))
+
+    def test_an_evening_lasts_until_six(self) -> None:
+        hanoi = dt.timezone(dt.timedelta(hours=7))
+        self.assertEqual(tour_day(dt.datetime(2027, 1, 9, 1, 30, tzinfo=hanoi)), self.FRIDAY)
+        self.assertEqual(tour_day(dt.datetime(2027, 1, 8, 23, 30, tzinfo=dt.timezone.utc)), self.SATURDAY)
+
+    def test_holidays(self) -> None:
+        for day, expected in (((2027, 2, 6), "tet"), ((2027, 9, 2), "national_day"), ((2027, 1, 1), "new_year"), ((2027, 3, 10), None)):
+            self.assertEqual(holiday_on(dt.date(*day)), expected)
+
+    def test_every_known_week_in_the_data_is_readable(self) -> None:
+        for poi in backend_main.storage.list_all():
+            if poi.get("weekly_hours"):
+                self.assertIsNotNone(week_of(poi), poi["id"])
+                self.assertTrue(all(week_of(poi)) or poi.get("hours_source"), poi["id"])
+
+    def test_itinerary_and_suggestions_respect_the_day(self) -> None:
+        body = {"query_text": "tour đêm di tích lịch sử", "start_hour": 18, "end_hour": 23.5, "budget_vnd": 1500000}
+        for day in (self.MONDAY, self.SATURDAY):
+            request = {**body, "date": day.isoformat()}
+            plan = _asgi_request("POST", "/api/optimize-itinerary", json=request).json()
+            found = _asgi_request("POST", "/api/recommend", json={**request, "top_k": 30}).json()["recommendations"]
+            self.assertTrue(plan["optimized"]["stops"])
+            for entry in plan["optimized"]["stops"] + found:
+                week = entry["poi"]["week"]
+                self.assertTrue(week is None or week[day.weekday()], entry["poi"]["name"])
+            closed = [p["id"] for p in plan["closed_that_day"]]
+            self.assertEqual("curated_001" in closed, day == self.MONDAY)
+        self.assertEqual(_asgi_request("POST", "/api/optimize-itinerary", json={**body, "date": "mai"}).status_code, 422)
+
+    def test_assistant_understands_days(self) -> None:
+        def ask(text: str, history=()) -> dict:
+            return backend_main.assistant.answer(
+                message=text, pois=backend_main.storage.list_all(), history=list(history), today=dt.date(2027, 1, 6)
+            )
+
+        for text, date in (
+            ("tối nay đi đâu", "2027-01-06"), ("ngày mai ăn gì", "2027-01-07"), ("thứ 7 này đi chợ đêm", "2027-01-09"),
+            ("tối thứ hai đi tour đêm", "2027-01-11"), ("where to eat on Friday", "2027-01-08"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(ask(text)["parsed_context"]["date"], date)
+        reply = ask("tour đêm hỏa lò tối nay có không?")
+        self.assertEqual(reply["retrieved_pois"][0]["poi"]["id"], "curated_001")
+        self.assertIn("đóng cửa ngày bạn hỏi", reply["reply"])
+        self.assertIn("closed on the day", ask("Is the ethnology museum open on Monday at 10am?")["reply"])
+        self.assertIn("Lăng Chủ tịch", ask("Lăng Bác thứ hai có mở không?")["retrieved_pois"][0]["poi"]["name"])
+        # The day is not part of what the visitor looks for
+        self.assertNotIn("hai", parse_context_from_message("quán phở mở tối thứ hai")["query_text"])
+        self.assertEqual(parse_context_from_message("bảo tàng nào mở sáng thứ hai")["end_hour"], 12.0)
+
+
+class TestChangingStops(unittest.TestCase):
+    BODY = {
+        "query_text": "tour đêm di tích, ẩm thực phố cổ và dạo phố đi bộ", "date": "2027-01-06",
+        "start_hour": 17.5, "end_hour": 23.5, "budget_vnd": 550000, "max_stops": 4,
+    }
+
+    def _plan(self, **changes) -> dict:
+        response = _asgi_request("POST", "/api/optimize-itinerary", json={**self.BODY, **changes})
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    @staticmethod
+    def _ids(plan: dict) -> list:
+        return [s["poi"]["id"] for s in plan["optimized"]["stops"]]
+
+    def test_every_option_makes_a_sound_itinerary(self) -> None:
+        ids = self._ids(self._plan())
+        for replace_id in (ids[1], None):
+            body = {**self.BODY, "stop_ids": ids, "replace_id": replace_id}
+            options = _asgi_request("POST", "/api/stop-options", json=body).json()["options"]
+            self.assertTrue(options)
+            for option in options:
+                self.assertNotIn(option["poi"]["id"], ids)
+                self.assertEqual(set(option["stop_ids"]), {*ids, option["poi"]["id"]} - {replace_id})
+                plan = self._plan(stop_ids=option["stop_ids"], keep_order=True)
+                self.assertEqual(self._ids(plan), option["stop_ids"])
+                self.assertEqual([s["issues"] for s in plan["optimized"]["stops"]], [[]] * len(option["stop_ids"]))
+                self.assertLessEqual(plan["optimized"]["summary"]["total_cost_vnd"], self.BODY["budget_vnd"])
+
+    def test_chosen_stops_are_kept_and_problems_named(self) -> None:
+        ids = self._ids(self._plan())
+        self.assertEqual(self._ids(self._plan(stop_ids=ids[::-1], keep_order=True)), ids[::-1])
+        plan = self._plan(stop_ids=["curated_001", *ids, "deleted_place"], budget_vnd=300000)
+        self.assertCountEqual(self._ids(plan), ["curated_001", *ids])
+        self.assertEqual(plan["missing_ids"], ["deleted_place"])
+        issues = {s["poi"]["id"]: s["issues"] for s in plan["optimized"]["stops"]}
+        self.assertIn("closed_day", issues["curated_001"])
+        self.assertIn("over_budget", sum(issues.values(), []))
+        self.assertEqual(self._ids(self._plan(stop_ids=ids[:1])), ids[:1])
+
+    def test_rejects_unusable_stops(self) -> None:
+        def status(url: str, **changes) -> int:
+            return _asgi_request("POST", url, json={**self.BODY, **changes}).status_code
+
+        self.assertEqual(status("/api/optimize-itinerary", stop_ids=["nope"]), 404)
+        self.assertEqual(status("/api/optimize-itinerary", stop_ids=[f"curated_{i:03}" for i in range(1, 10)]), 422)
+        self.assertEqual(status("/api/stop-options", stop_ids=["curated_001"], replace_id="curated_002"), 404)
+
+
+class TestInterfaceTexts(unittest.TestCase):
+    """Every fixed text has an English version with the same {values}."""
+
+    def test_translations_are_complete(self) -> None:
+        frontend = ROOT_DIR / "frontend"
+        source = (frontend / "i18n.js").read_text(encoding="utf-8")
+        pairs = re.findall(r'^  ("(?:[^"\\]|\\.)*"): ("(?:[^"\\]|\\.)*"),$', source, re.M)
+        english = {json.loads(vi): json.loads(en) for vi, en in pairs}
+        self.assertEqual(len(english), len(pairs), "a text is listed twice")
+        for vi, en in english.items():
+            self.assertEqual(set(re.findall(r"{\w+}", vi)), set(re.findall(r"{\w+}", en)), vi)
+
+        used = set()
+        for name in ("app.js", "trip.js"):
+            script = (frontend / name).read_text(encoding="utf-8")
+            used.update(json.loads(text) for text in re.findall(r'\bt\(("(?:[^"\\]|\\.)*")', script))
+        used.update(re.findall(r'reasons\.append\("([^"]+)"\)', (ROOT_DIR / "ml" / "inference.py").read_text(encoding="utf-8")))
+        used.update(re.findall(r'detail="([^"]+)"', (ROOT_DIR / "backend" / "main.py").read_text(encoding="utf-8")))
+        used.discard("Frontend index.html not found.")
+        self.assertGreater(len(used), 150)
+        self.assertEqual(sorted(used - set(english)), [])
 
 
 if __name__ == "__main__":

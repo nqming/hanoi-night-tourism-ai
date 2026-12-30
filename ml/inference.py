@@ -19,7 +19,7 @@ CHECKPOINT_DIR = ROOT_DIR / "ml" / "checkpoints"
 
 # Weight of keyword matches next to the model's cosine similarity; chosen on the "dev" questions of
 # data/eval/independent_queries.json, never on its "test" questions.
-LEXICAL_WEIGHT = 2.5
+LEXICAL_WEIGHT = 3.5
 # A cosine of this size already counts as half a full keyword match (long texts dilute it)
 LEXICAL_HALF_POINT = 0.1
 
