@@ -661,18 +661,18 @@ class TestAttackCases(LiveTestCase):
             with ThreadPoolExecutor(20) as pool:
                 return list(pool.map(one, range(count)))
 
-        with mock.patch.object(backend_main.ai_limit, "seconds", 5):
-            started = time.perf_counter()
-            statuses = collections.Counter(flood(200, forged=False))
-            took = time.perf_counter() - started
-            self.case.step("Gửi 200 câu hỏi cùng lúc", "POST /api/chat × 200, 20 luồng song song", "Phần vượt mức bị chặn (429), không có lỗi 500",
-                           f"{tally(statuses)} trong {took:.1f} giây", statuses[429] >= 100 and set(statuses) <= {200, 429})
-            statuses = collections.Counter(flood(100, forged=True))
-            self.case.step("Đổi IP giả trong header để lách", "POST /api/chat × 100\nX-Forwarded-For: 10.0.0.0, 10.0.0.1, …\nCF-Connecting-IP: 10.1.0.0, 10.1.0.1, …",
-                           "Không lách được: bị chặn phần lớn", tally(statuses), statuses[429] >= 40 and set(statuses) <= {200, 429})
-            self.send("Người khác mở trang lúc đó", "GET", "/api/health", "200, dưới 1 giây",
-                      lambda r: r.status_code == 200 and r.elapsed.total_seconds() < 1, lambda r: {"status": r.json()["status"]})
-            time.sleep(5.2)  # the patched period; it is one minute in production
+        started = time.perf_counter()
+        statuses = collections.Counter(flood(200, forged=False))
+        took = time.perf_counter() - started
+        self.case.step("Gửi 200 câu hỏi cùng lúc", "POST /api/chat × 200, 20 luồng song song", "Phần vượt mức bị chặn (429), không có lỗi 500",
+                       f"{tally(statuses)} trong {took:.1f} giây", statuses[429] >= 100 and set(statuses) <= {200, 429})
+        statuses = collections.Counter(flood(100, forged=True))
+        self.case.step("Đổi IP giả trong header để lách", "POST /api/chat × 100\nX-Forwarded-For: 10.0.0.0, 10.0.0.1, …\nCF-Connecting-IP: 10.1.0.0, 10.1.0.1, …",
+                       "Không lách được: bị chặn phần lớn", tally(statuses), statuses[429] >= 40 and set(statuses) <= {200, 429})
+        self.send("Người khác mở trang lúc đó", "GET", "/api/health", "200, dưới 1 giây",
+                  lambda r: r.status_code == 200 and r.elapsed.total_seconds() < 1, lambda r: {"status": r.json()["status"]})
+        with mock.patch.object(backend_main.ai_limit, "seconds", 1):  # instead of waiting for the whole minute
+            time.sleep(1.1)
             self.send("Hết thời gian chặn", "POST", "/api/chat", "200, dùng lại bình thường", lambda r: r.status_code == 200,
                       lambda r: "; ".join(names(r.json())), json={"message": "ăn phở đêm"})
 
