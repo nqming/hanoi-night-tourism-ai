@@ -188,7 +188,6 @@ const EN = {
   "Địa điểm sẽ biến mất khỏi danh sách, bản đồ và các gợi ý. Không thể hoàn tác.": "The place will disappear from the list, the map and the suggestions. This cannot be undone.",
   "Giữ lại": "Keep",
   "Xóa địa điểm": "Delete place",
-  "Nhiệm vụ KH&CN Bài toán số 15: Phát triển du lịch thông minh và kinh tế đêm tại Hà Nội • SV thực hiện: Nguyễn Quang Minh (65TTNT - 2351260672)": "Science and Technology Task, Problem 15: Smart tourism and the night-time economy in Hanoi • Student: Nguyễn Quang Minh (65TTNT - 2351260672)",
   "Hồ Hoàn Kiếm, Hà Nội": "Hoan Kiem Lake, Hanoi",
   "khám phá Hà Nội không ngủ sau 21h ăn đêm Tống Duy Tân bia Tạ Hiện phở gánh và chợ hoa Quảng Bá": "sleepless Hanoi after 9 pm: late food on Tong Duy Tan, Ta Hien beer, street pho and Quang Ba flower market",
   "hẹn hò lãng mạn ngắm cảnh Hồ Tây rooftop bar nghe nhạc jazz Nhà hát Lớn và cocktail yên tĩnh": "a romantic date: West Lake views, a rooftop bar, jazz, the Opera House and quiet cocktails",

@@ -128,7 +128,7 @@
 html { scroll-padding-top: calc(var(--header-h) + 12px); -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
-  padding-bottom: var(--tabbar-h);
+  padding-bottom: calc(var(--tabbar-h) + 24px);
   background: var(--page);
   color: var(--ink);
   font: 400 var(--text-base) / 1.55 var(--font-body);
@@ -478,8 +478,6 @@ html:has(dialog[open]) { overflow: hidden; }
 .leaflet-container a.leaflet-popup-close-button { color: var(--muted); width: 30px; height: 30px; line-height: 30px; }
 .leaflet-container .leaflet-control-attribution { background: var(--surface); color: var(--muted); font-size: 11px; }
 .leaflet-bar a, .leaflet-bar a:hover { background: var(--surface); color: var(--ink); border-color: var(--line); }
-
-.site-footer { margin-top: 36px; padding: 18px 16px; text-align: center; font-size: var(--text-sm); color: var(--muted); border-top: 1px solid var(--line); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
